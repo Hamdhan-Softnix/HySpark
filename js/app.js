@@ -18,7 +18,7 @@
           customProducts: parsed.customProducts || []
         };
       }
-    } catch (_) {}
+    } catch (_) { }
     return { ...clone(DATA.initialState), customProducts: [] };
   }
 
@@ -27,7 +27,7 @@
   function saveState() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (_) {}
+    } catch (_) { }
   }
 
   // Transient UI state
@@ -401,10 +401,7 @@
               <h1 class="h1-page">All Products</h1>
               <span style="font-weight:600;font-size:14px;color:var(--text-secondary);">${list.length} items</span>
             </div>
-            <button type="button" id="open-add-product-btn" class="btn-primary btn-md">
-              <img src="${DATA.assets.addPlus}" alt="" style="width:16px;height:16px;" />
-              <span>Add Product</span>
-            </button>
+       
           </div>
 
           <div class="section-header" style="gap:12px;">
@@ -743,8 +740,8 @@
         <div class="split-12">
           <section class="col-span-8 service-grid-3">
             ${DATA.repairServices.map(srv => {
-              const price = getServicePrice(ui.serviceBrand, srv);
-              return `
+      const price = getServicePrice(ui.serviceBrand, srv);
+      return `
                 <article class="service-card ${ui.serviceId === srv.id ? "selected" : ""}">
                   <div style="display:flex;flex-direction:column;gap:8px;">
                     <span class="icon-square">
@@ -761,7 +758,7 @@
                   </div>
                 </article>
               `;
-            }).join("")}
+    }).join("")}
           </section>
 
           <aside class="col-span-4 card-panel pad-21">
@@ -1171,8 +1168,8 @@
               <div style="border-top:1px solid var(--border-color);padding-top:13px;display:flex;align-items:center;justify-content:space-between;">
                 <span class="subtext-sm">${esc(o.footerLeft)}</span>
                 ${o.statusFilter === "Active"
-                  ? `<a href="tel:+917598474375" class="btn-primary btn-md" data-call-store="1">Call Store</a>`
-                  : `<button type="button" class="btn-secondary" style="padding:8px 16px;font-size:12px;" data-buy-again="${esc(o.productId)}">Buy Again</button>`}
+        ? `<a href="tel:+917598474375" class="btn-primary btn-md" data-call-store="1">Call Store</a>`
+        : `<button type="button" class="btn-secondary" style="padding:8px 16px;font-size:12px;" data-buy-again="${esc(o.productId)}">Buy Again</button>`}
               </div>
             </article>
           `).join("")}
@@ -1340,8 +1337,8 @@
                   </div>
                 </div>
                 ${pm.isDefault
-                  ? `<span class="badge-pill badge-green" style="padding:4px 12px;">Default</span>`
-                  : `<span class="link-red" style="font-size:12px;">Eligible</span>`}
+        ? `<span class="badge-pill badge-green" style="padding:4px 12px;">Default</span>`
+        : `<span class="link-red" style="font-size:12px;">Eligible</span>`}
               </button>
             `).join("")}
           </section>
