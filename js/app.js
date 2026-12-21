@@ -1389,7 +1389,7 @@
                 <span class="field-label">Phone or Email</span>
                 <div class="input-icon-wrap">
                   <img src="${DATA.assets.loginPhone}" alt="" class="input-icon-left" />
-                  <input type="text" name="identifier" class="field-input bg-white" value="${esc(state.user.phone)}" required />
+                  <input type="text" name="identifier" class="field-input bg-white"  required />
                 </div>
               </label>
               <div class="field-group">
@@ -1399,7 +1399,7 @@
                 </div>
                 <div class="input-icon-wrap">
                   <img src="${DATA.assets.loginLock}" alt="" class="input-icon-left" />
-                  <input id="login-password-input" type="${ui.showLoginPassword ? "text" : "password"}" name="password" class="field-input bg-white" value="hyspark123" required />
+                  <input id="login-password-input" type="${ui.showLoginPassword ? "text" : "password"}" name="password" class="field-input bg-white"  required />
                   <button type="button" id="toggle-login-pw" class="input-icon-right-btn" aria-label="Show password">
                     <img src="${DATA.assets.eye}" alt="" />
                   </button>
