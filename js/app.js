@@ -117,7 +117,7 @@
   }
 
   function getRoute() {
-    const hash = window.location.hash.replace(/^#/, "") || "home";
+    const hash = window.location.hash.replace(/^#/, "") || "login";
     const [path, queryStr] = hash.split("?");
     const parts = path.split("/").filter(Boolean);
     const params = new URLSearchParams(queryStr || "");
@@ -1464,26 +1464,26 @@
             <form id="signup-form" style="display:flex;flex-direction:column;gap:16px;">
               <label class="field-group">
                 <span class="field-label">Full Name</span>
-                <input type="text" name="fullName" class="field-input bg-white" placeholder="Karthik Subramanian" required />
+                <input type="text" name="fullName" class="field-input bg-white" placeholder="Enter Your Name" required />
               </label>
               <div class="grid-2" style="gap:16px;">
                 <label class="field-group">
                   <span class="field-label">Mobile Number</span>
                   <div class="input-icon-wrap">
                     <img src="${DATA.assets.signupPhone}" alt="" class="input-icon-left" />
-                    <input type="tel" name="phone" class="field-input bg-white" style="padding-right:15px;" placeholder="+91 98765 43210" required />
+                    <input type="tel" name="phone" class="field-input bg-white" style="padding-right:15px;" placeholder="Enter Your Mobile Number" required />
                   </div>
                 </label>
                 <label class="field-group">
                   <span class="field-label">Email (Optional)</span>
-                  <input type="email" name="email" class="field-input bg-white" placeholder="name@email.com" />
+                  <input type="email" name="email" class="field-input bg-white" placeholder="Enter Your Gmail" />
                 </label>
               </div>
               <label class="field-group">
                 <span class="field-label">Create Password</span>
                 <div class="input-icon-wrap">
                   <img src="${DATA.assets.loginLock}" alt="" class="input-icon-left" />
-                  <input type="${ui.showSignupPassword ? "text" : "password"}" name="password" class="field-input bg-white" placeholder="Min. 6 characters" minlength="6" required />
+                  <input type="${ui.showSignupPassword ? "text" : "password"}" name="password" class="field-input bg-white" placeholder="Enter Your Password" minlength="6" required />
                   <button type="button" id="toggle-signup-pw" class="input-icon-right-btn" aria-label="Show password">
                     <img src="${DATA.assets.eye}" alt="" />
                   </button>
@@ -2035,6 +2035,18 @@
         navigate("home");
       });
     }
+    // Redirect logged-in users away from auth pages
+    if (state.user.loggedIn && (route === "login" || route === "signup")) {
+      navigate("home");
+      return;
+    }
+
+    // Redirect logged-out users to login from protected pages
+    const protectedRoutes = ["account", "orders", "repair-tickets", "saved-addresses", "emi-payments", "cart"];
+    if (!state.user.loggedIn && protectedRoutes.includes(route)) {
+      navigate("login");
+      return;
+    }
 
     // Modal handlers
     const backdrop = document.getElementById("modal-backdrop");
@@ -2104,7 +2116,7 @@
   });
 
   if (!window.location.hash) {
-    window.location.hash = "#home";
+    window.location.hash = "#login";
   } else {
     render();
   }

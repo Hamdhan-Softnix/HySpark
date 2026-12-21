@@ -577,7 +577,7 @@ window.HYSPARK_DATA = {
       phone: "+91 75984 74375",
       email: "hamdhansoftnix@gmail.com",
       city: "Ramanathapuram",
-      loggedIn: true
+      loggedIn: false,
     },
     cart: [
       {
