@@ -491,6 +491,112 @@ async function handleApi(req, res, pathname) {
       return send(res, 200, { product: p });
     }
 
+    // --- parties (suppliers), purchases, expenses ---
+    const rid = () => crypto.randomBytes(4).toString("hex");
+    const isDate = d => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ""));
+    const amt = v => Math.max(0, Math.min(100_000_000, Math.round(Number(v) || 0)));
+    const payStatus = p => (p.paid >= p.total ? "Paid" : p.paid > 0 ? "Partial" : "Unpaid");
+    if (pathname === "/api/admin/parties" || pathname.startsWith("/api/admin/parties/")) {
+      const parties = (await store.getConfig("parties")) || [];
+      const purchases = (await store.getConfig("purchases")) || [];
+      const stats = pid => purchases.filter(x => x.partyId === pid && !x.cancelled).reduce((a, x) => ({ billed: a.billed + x.total, paid: a.paid + x.paid, bills: a.bills + 1 }), { billed: 0, paid: 0, bills: 0 });
+      if (m === "GET" && pathname === "/api/admin/parties") return send(res, 200, { parties: parties.map(p => { const s = stats(p.id); return { ...p, ...s, due: s.billed - s.paid }; }) });
+      const build = (b, e) => {
+        const name = String(b.name ?? e.name ?? "").trim().slice(0, 80);
+        if (!name) throw new Error("Party name is required");
+        const phone = String(b.phone ?? e.phone ?? "").replace(/\D/g, "").slice(-10);
+        if (phone && phone.length !== 10) throw new Error("Phone must be 10 digits");
+        return { ...e, id: e.id || rid(), name, phone, gstin: String(b.gstin ?? e.gstin ?? "").trim().toUpperCase().slice(0, 20), address: String(b.address ?? e.address ?? "").trim().slice(0, 200), createdAt: e.createdAt || new Date().toISOString() };
+      };
+      if (m === "POST" && pathname === "/api/admin/parties") {
+        let p; try { p = build(body, {}); } catch (e) { return send(res, 400, { error: e.message }); }
+        parties.unshift(p); await store.setConfig("parties", parties); return send(res, 201, { party: p });
+      }
+      if ((mm = pathname.match(/^\/api\/admin\/parties\/([\w-]+)$/))) {
+        const i = parties.findIndex(x => x.id === mm[1]);
+        if (i < 0) return send(res, 404, { error: "Party not found" });
+        if (m === "PUT") {
+          try { parties[i] = build(body, parties[i]); } catch (e) { return send(res, 400, { error: e.message }); }
+          await store.setConfig("parties", parties); return send(res, 200, { party: parties[i] });
+        }
+        if (m === "DELETE") {
+          if (purchases.some(x => x.partyId === mm[1])) return send(res, 409, { error: "This party has purchase bills and cannot be removed" });
+          parties.splice(i, 1); await store.setConfig("parties", parties); return send(res, 200, { ok: true });
+        }
+      }
+    }
+    if (pathname === "/api/admin/purchases" || pathname.startsWith("/api/admin/purchases/")) {
+      const purchases = (await store.getConfig("purchases")) || [];
+      if (m === "GET" && pathname === "/api/admin/purchases") return send(res, 200, { purchases: purchases.map(p => ({ ...p, status: p.cancelled ? "Cancelled" : payStatus(p) })) });
+      if (m === "POST" && pathname === "/api/admin/purchases") {
+        const parties = (await store.getConfig("parties")) || [];
+        const party = parties.find(x => x.id === body.partyId);
+        if (!party) return send(res, 400, { error: "Choose a supplier" });
+        const date = isDate(body.date) ? body.date : new Date().toISOString().slice(0, 10);
+        const plist = await products.loadAll(store);
+        const raw = Array.isArray(body.items) ? body.items.slice(0, 60) : [];
+        if (!raw.length) return send(res, 400, { error: "Add at least one item" });
+        const items = [];
+        for (const it of raw) {
+          const p = plist.find(x => x.id === it.productId);
+          if (!p) return send(res, 400, { error: "Unknown product in bill" });
+          const qty = Math.max(1, Math.min(100000, parseInt(it.qty, 10) || 0));
+          const cost = amt(it.cost);
+          if (!qty || cost < 1) return send(res, 400, { error: "Enter quantity and cost for " + p.name });
+          items.push({ productId: p.id, name: p.name, qty, cost });
+        }
+        const total = items.reduce((t, x) => t + x.qty * x.cost, 0);
+        const paid = Math.min(total, amt(body.paid));
+        const payMode = ["Cash", "UPI", "Card", "Bank"].includes(body.payMode) ? body.payMode : "Cash";
+        const now = new Date().toISOString();
+        const bill = { id: rid(), partyId: party.id, partyName: party.name, invoiceNo: String(body.invoiceNo || "").trim().slice(0, 40), date, items, total, paid, note: String(body.note || "").slice(0, 200), createdAt: now,
+          payments: paid ? [{ at: now, amount: paid, payMode }] : [] };
+        for (const it of items) { const p = plist.find(x => x.id === it.productId); if (p.stock !== null && p.stock !== undefined) p.stock += it.qty; p.cost = it.cost; }
+        await products.saveAll(store, plist);
+        purchases.unshift(bill); await store.setConfig("purchases", purchases);
+        return send(res, 201, { purchase: { ...bill, status: payStatus(bill) } });
+      }
+      if (m === "POST" && (mm = pathname.match(/^\/api\/admin\/purchases\/([\w-]+)\/pay$/))) {
+        const b = purchases.find(x => x.id === mm[1]);
+        if (!b || b.cancelled) return send(res, 404, { error: "Bill not found" });
+        const a = Math.min(b.total - b.paid, amt(body.amount));
+        if (a < 1) return send(res, 400, { error: "Enter a valid amount (max " + (b.total - b.paid) + ")" });
+        b.paid += a; b.payments.push({ at: new Date().toISOString(), amount: a, payMode: ["Cash", "UPI", "Card", "Bank"].includes(body.payMode) ? body.payMode : "Cash" });
+        await store.setConfig("purchases", purchases);
+        return send(res, 200, { purchase: { ...b, status: payStatus(b) } });
+      }
+      if (m === "DELETE" && (mm = pathname.match(/^\/api\/admin\/purchases\/([\w-]+)$/))) {
+        const b = purchases.find(x => x.id === mm[1]);
+        if (!b) return send(res, 404, { error: "Bill not found" });
+        if (!b.cancelled) {
+          const plist = await products.loadAll(store);
+          for (const it of b.items) { const p = plist.find(x => x.id === it.productId); if (p && p.stock !== null && p.stock !== undefined) p.stock = Math.max(0, p.stock - it.qty); }
+          await products.saveAll(store, plist);
+          b.cancelled = true;
+          await store.setConfig("purchases", purchases);
+        }
+        return send(res, 200, { ok: true });
+      }
+    }
+    const EXPENSE_CATS = ["Rent", "Salary", "Electricity", "Transport", "Marketing", "Repairs & Maintenance", "Tea & Food", "Other"];
+    if (pathname === "/api/admin/expenses" || pathname.startsWith("/api/admin/expenses/")) {
+      const list = (await store.getConfig("expenses")) || [];
+      if (m === "GET") return send(res, 200, { expenses: list, categories: EXPENSE_CATS });
+      if (m === "POST" && pathname === "/api/admin/expenses") {
+        const amount = amt(body.amount);
+        if (amount < 1) return send(res, 400, { error: "Enter the amount" });
+        if (!EXPENSE_CATS.includes(body.category)) return send(res, 400, { error: "Choose a category" });
+        const e = { id: rid(), date: isDate(body.date) ? body.date : new Date().toISOString().slice(0, 10), category: body.category, amount,
+          payMode: ["Cash", "UPI", "Card", "Bank"].includes(body.payMode) ? body.payMode : "Cash", note: String(body.note || "").slice(0, 200), createdAt: new Date().toISOString() };
+        list.unshift(e); await store.setConfig("expenses", list); return send(res, 201, { expense: e });
+      }
+      if (m === "DELETE" && (mm = pathname.match(/^\/api\/admin\/expenses\/([\w-]+)$/))) {
+        const i = list.findIndex(x => x.id === mm[1]);
+        if (i < 0) return send(res, 404, { error: "Expense not found" });
+        list.splice(i, 1); await store.setConfig("expenses", list); return send(res, 200, { ok: true });
+      }
+    }
+
     // --- deals ---
     if (m === "GET" && pathname === "/api/admin/deals") return send(res, 200, { deals: await products.loadDeals(store), types: products.DEAL_TYPES });
     if (m === "POST" && pathname === "/api/admin/deals") {
@@ -567,6 +673,9 @@ async function handleApi(req, res, pathname) {
         activeOrders: orders.filter(o => !["Delivered", "Cancelled"].includes(o.status)).length,
         activeTickets: tickets.filter(t => !["Completed", "Cancelled"].includes(t.status)).length,
         customers: users.length, byStatus, smsEnabled: sms.enabled, ownerAlerts: !!OWNER_PHONE,
+        payables: ((await store.getConfig("purchases")) || []).filter(x => !x.cancelled).reduce((t, x) => t + x.total - x.paid, 0),
+        expensesTotal: ((await store.getConfig("expenses")) || []).reduce((t, x) => t + x.amount, 0),
+        expensesMonth: ((await store.getConfig("expenses")) || []).filter(x => x.date.slice(0, 7) === new Date().toISOString().slice(0, 7)).reduce((t, x) => t + x.amount, 0),
         products: plist.length, lowStock: tracked.filter(p => p.stock > 0 && p.stock <= (p.lowStockAt || settings.lowStock)).length,
         outOfStock: tracked.filter(p => p.stock <= 0).length
       });

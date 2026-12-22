@@ -53,7 +53,8 @@
 
   // ---------- data ----------
   async function loadAll() {
-    const [sum, prod, ord, tk, cu, st] = await Promise.all([api("/summary"), api("/products"), api("/orders"), api("/tickets"), api("/customers"), api("/settings")]);
+    const [sum, prod, ord, tk, cu, st, pa, pu, ex] = await Promise.all([api("/summary"), api("/products"), api("/orders"), api("/tickets"), api("/customers"), api("/settings"), api("/parties"), api("/purchases"), api("/expenses")]);
+    S.parties = pa.parties; S.purchases = pu.purchases; S.expenses = ex.expenses; S.expCats = ex.categories;
     S.summary = sum; S.products = prod.products; S.products.forEach(p => { p.imageHome = abs(p.imageHome); }); S.categories = prod.categories; S.orders = ord.orders; S.orderStatuses = ord.statuses;
     S.tickets = tk.tickets; S.ticketStatuses = tk.statuses; S.services = tk.services; S.brands = tk.brands;
     S.customers = cu.customers; S.settings = st.settings;
@@ -65,7 +66,7 @@
   }
 
   // ---------- shell / routing ----------
-  const NAV = [["dashboard", "📊", "Dashboard"], ["pos", "🧾", "New Sale (POS)"], ["products", "📦", "Products & Stock"], ["deals", "🏷️", "Deals & Offers"], ["orders", "🛒", "Orders & Sales"], ["service", "🛠️", "Service Desk"], ["customers", "👥", "Customers"], ["reports", "📈", "Reports"], ["settings", "⚙️", "Settings"]];
+  const NAV = [["dashboard", "📊", "Dashboard"], ["pos", "🧾", "New Sale (POS)"], ["parties", "🤝", "Parties"], ["purchase", "📥", "Purchase"], ["expenses", "💸", "Expenses"], ["products", "📦", "Products & Stock"], ["deals", "🏷️", "Deals & Offers"], ["orders", "🛒", "Orders & Sales"], ["service", "🛠️", "Service Desk"], ["customers", "👥", "Customers"], ["reports", "📈", "Reports"], ["settings", "⚙️", "Settings"]];
   const route = () => (location.hash.replace("#", "") || "dashboard").split("?")[0];
   function renderShell() {
     $("#app").innerHTML = `<div class="shell"><aside class="side" id="side"><div class="brand">HySpark<small>Owner • Business Manager</small></div>
@@ -121,8 +122,8 @@
       <div class="grid g4">
         <div class="gk gk-green"><div class="l">TOTAL REVENUE</div><div class="v">${inr(sm.revenue)}</div><div class="s">Today ${inr(sm.salesToday)} • Month ${inr(sm.salesMonth)}</div></div>
         <div class="gk gk-orange"><div class="l">RECEIVABLES</div><div class="v">${inr(receivables)}</div><div class="s">${sm.pendingPayment} awaiting payment • ${sm.activeOrders} open orders</div></div>
-        <div class="gk gk-purple"><div class="l">STOCK VALUE</div><div class="v">${inr(stockValue)}</div><div class="s">${units} units • ${sm.products} products</div></div>
-        <div class="gk gk-red"><div class="l">SERVICE JOBS</div><div class="v">${sm.activeTickets}</div><div class="s">${upcoming.length} upcoming bookings • ${sm.customers} customers</div></div>
+        <div class="gk gk-purple"><div class="l">PAYABLES</div><div class="v">${inr(sm.payables)}</div><div class="s">owed to suppliers • ${S.parties.length} parties</div></div>
+        <div class="gk gk-red"><div class="l">TOTAL EXPENSES</div><div class="v">${inr(sm.expensesTotal)}</div><div class="s">This month ${inr(sm.expensesMonth)} • Net month ${inr(sm.salesMonth - sm.expensesMonth)}</div></div>
       </div>
       <div class="grid g2" style="margin-top:16px">
         <div class="card"><h3>Inventory health</h3><div class="muted-sub">Stock levels & product status</div>
@@ -262,6 +263,82 @@
     for (const q of [0.85, 0.7, 0.55, 0.4]) { const d = c.toDataURL("image/webp", q); if (d.length < 600000) return d; }
     throw new Error("Image too large — try a smaller picture");
   }
+
+  // ---------- parties ----------
+  views.parties = v => {
+    v.innerHTML = `<h2>Parties (Suppliers)</h2><div class="bar"><input id="paq" placeholder="Search…"><span class="sp"></span><button class="btn" id="npa">＋ Add party</button></div><div class="card tw" id="pat"></div>`;
+    const draw = () => {
+      const q = $("#paq").value.toLowerCase();
+      const list = S.parties.filter(p => !q || (p.name + p.phone).toLowerCase().includes(q));
+      $("#pat").innerHTML = `<table><tr><th>Name</th><th>Phone</th><th>GSTIN</th><th class="r">Bills</th><th class="r">Purchased</th><th class="r">Paid</th><th class="r">Due</th><th></th></tr>${list.map(p => `<tr><td class="b">${esc(p.name)}<div class="small mut">${esc(p.address)}</div></td><td>${esc(p.phone)}</td><td class="small">${esc(p.gstin)}</td><td class="r">${p.bills}</td><td class="r">${inr(p.billed)}</td><td class="r">${inr(p.paid)}</td><td class="r b">${p.due > 0 ? pill(inr(p.due), "warn") : inr(0)}</td><td class="r" style="white-space:nowrap"><button class="btn sec sm" data-pe="${esc(p.id)}">Edit</button> <button class="btn bad sm" data-pd="${esc(p.id)}">Remove</button></td></tr>`).join("") || '<tr><td colspan="8" class="mut">No parties yet. Add your first supplier.</td></tr>'}</table>`;
+      $$("[data-pe]").forEach(b => b.onclick = () => partyForm(S.parties.find(x => x.id === b.dataset.pe), () => { draw(); }));
+      $$("[data-pd]").forEach(b => b.onclick = guard(async () => { if (!confirm("Remove this party?")) return; await api("/parties/" + b.dataset.pd, "DELETE"); toast("Removed"); await refresh(); }));
+    };
+    $("#paq").oninput = draw; draw();
+    $("#npa").onclick = () => partyForm(null, () => {});
+  };
+  function partyForm(p, done) {
+    const e = p || {};
+    modal(`<h3>${p ? "Edit party" : "Add party"}</h3><label>Name</label><input id="pt_n" value="${esc(e.name)}" maxlength="80"><div class="row2"><div><label>Phone</label><input id="pt_p" value="${esc(e.phone)}" maxlength="10" inputmode="numeric"></div><div><label>GSTIN</label><input id="pt_g" value="${esc(e.gstin)}" maxlength="20"></div></div><label>Address</label><input id="pt_a" value="${esc(e.address)}" maxlength="200">
+      <div class="bar" style="margin:16px 0 0"><button class="btn" id="pt_s">Save</button><button class="btn ghost" id="pt_x">Cancel</button></div>`);
+    $("#pt_x").onclick = closeModal;
+    $("#pt_s").onclick = guard(async () => {
+      const b = { name: $("#pt_n").value, phone: $("#pt_p").value, gstin: $("#pt_g").value, address: $("#pt_a").value };
+      const r = p ? await api("/parties/" + p.id, "PUT", b) : await api("/parties", "POST", b);
+      closeModal(); toast("Saved ✔"); await refresh(); if (done) done(r.party);
+    });
+  }
+
+  // ---------- purchase ----------
+  views.purchase = v => {
+    const live = S.purchases.filter(x => !x.cancelled), due = live.reduce((t, x) => t + x.total - x.paid, 0);
+    v.innerHTML = `<h2>Purchase</h2><div class="grid g4" style="margin-bottom:14px"><div class="gk gk-green"><div class="l">TOTAL PURCHASED</div><div class="v">${inr(live.reduce((t, x) => t + x.total, 0))}</div><div class="s">${live.length} bills</div></div><div class="gk gk-purple"><div class="l">PAYABLES (DUE)</div><div class="v">${inr(due)}</div><div class="s">to suppliers</div></div></div>
+      <div class="bar"><span class="mut">Stock increases automatically when a purchase bill is saved.</span><span class="sp"></span><button class="btn ghost" id="pcsv">⬇ CSV</button><button class="btn" id="npu">＋ New purchase</button></div>
+      <div class="card tw"><table><tr><th>Date</th><th>Supplier</th><th>Invoice</th><th>Items</th><th class="r">Total</th><th class="r">Paid</th><th>Status</th><th></th></tr>${S.purchases.map(b => `<tr><td class="small">${esc(b.date)}</td><td class="b">${esc(b.partyName)}</td><td class="small">${esc(b.invoiceNo)}</td><td class="small">${b.items.map(i => esc(i.name) + " ×" + i.qty).join("<br>")}</td><td class="r b">${inr(b.total)}</td><td class="r">${inr(b.paid)}</td><td>${pill(b.status, b.status === "Paid" ? "ok" : b.status === "Cancelled" ? "bad" : "warn")}</td><td style="white-space:nowrap">${!b.cancelled && b.paid < b.total ? `<button class="btn sm" data-pp="${esc(b.id)}">Pay</button> ` : ""}${!b.cancelled ? `<button class="btn bad sm" data-pc="${esc(b.id)}">Cancel</button>` : ""}</td></tr>`).join("") || '<tr><td colspan="8" class="mut">No purchases yet.</td></tr>'}</table></div>`;
+    $("#npu").onclick = () => purchaseForm();
+    $("#pcsv").onclick = () => csv("purchases.csv", [["Date", "Supplier", "Invoice", "Items", "Total", "Paid", "Status"], ...S.purchases.map(b => [b.date, b.partyName, b.invoiceNo, b.items.map(i => i.name + " x" + i.qty + " @" + i.cost).join("; "), b.total, b.paid, b.status])]);
+    $$("[data-pp]").forEach(b => b.onclick = () => {
+      const x = S.purchases.find(y => y.id === b.dataset.pp);
+      modal(`<h3>Pay supplier — ${esc(x.partyName)}</h3><p class="mut">Due: ${inr(x.total - x.paid)}</p><div class="row2"><div><label>Amount</label><input id="pa_a" type="number" min="1" value="${x.total - x.paid}"></div><div><label>Mode</label><select id="pa_m"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank</option></select></div></div><div class="bar" style="margin:16px 0 0"><button class="btn" id="pa_s">Record payment</button><button class="btn ghost" id="pa_x">Cancel</button></div>`);
+      $("#pa_x").onclick = closeModal;
+      $("#pa_s").onclick = guard(async () => { await api(`/purchases/${x.id}/pay`, "POST", { amount: $("#pa_a").value, payMode: $("#pa_m").value }); closeModal(); toast("Payment recorded ✔"); await refresh(); });
+    });
+    $$("[data-pc]").forEach(b => b.onclick = guard(async () => { if (!confirm("Cancel this bill? Stock added by it will be removed.")) return; await api("/purchases/" + b.dataset.pc, "DELETE"); toast("Cancelled"); await refresh(); }));
+  };
+  function purchaseForm() {
+    if (!S.parties.length) { toast("Add a supplier in Parties first", true); location.hash = "parties"; return; }
+    let rows = [{ productId: S.products[0] && S.products[0].id, qty: 1, cost: "" }];
+    const draw = () => {
+      const total = rows.reduce((t, r) => t + (Number(r.qty) || 0) * (Number(r.cost) || 0), 0);
+      modal(`<h3>New purchase bill</h3><div class="row3"><div><label>Supplier</label><select id="pu_p">${S.parties.map(p => `<option value="${esc(p.id)}" ${pu.partyId === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div><div><label>Date</label><input type="date" id="pu_d" value="${esc(pu.date)}"></div><div><label>Supplier invoice no.</label><input id="pu_i" value="${esc(pu.invoiceNo)}" maxlength="40"></div></div>
+        <label>Items</label>${rows.map((r, i) => `<div class="row3" style="grid-template-columns:2fr 80px 110px 36px;margin-bottom:6px"><select data-rp="${i}">${S.products.map(p => `<option value="${esc(p.id)}" ${r.productId === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select><input type="number" min="1" data-rq="${i}" value="${r.qty}" placeholder="Qty"><input type="number" min="1" data-rc="${i}" value="${r.cost}" placeholder="Cost ₹"><button class="btn bad sm" data-rx="${i}">✕</button></div>`).join("")}
+        <button class="btn sec sm" id="pu_add">＋ Add item</button>
+        <div class="row3" style="margin-top:12px"><div><label>Paid now (₹)</label><input id="pu_paid" type="number" min="0" value="${esc(pu.paid)}"></div><div><label>Mode</label><select id="pu_m">${["Cash", "UPI", "Card", "Bank"].map(m => `<option ${pu.payMode === m ? "selected" : ""}>${m}</option>`).join("")}</select></div><div><label>Bill total</label><div class="b" style="font-size:22px;padding-top:6px">${inr(total)}</div></div></div>
+        <div class="bar" style="margin:16px 0 0"><button class="btn" id="pu_s">Save purchase</button><button class="btn ghost" id="pu_x">Cancel</button></div>`);
+      const keep = () => { pu.partyId = $("#pu_p").value; pu.date = $("#pu_d").value; pu.invoiceNo = $("#pu_i").value; pu.paid = $("#pu_paid").value; pu.payMode = $("#pu_m").value; };
+      $$("[data-rp]").forEach(e => e.onchange = () => { keep(); rows[+e.dataset.rp].productId = e.value; draw(); });
+      $$("[data-rq]").forEach(e => e.onchange = () => { keep(); rows[+e.dataset.rq].qty = e.value; draw(); });
+      $$("[data-rc]").forEach(e => e.onchange = () => { keep(); rows[+e.dataset.rc].cost = e.value; draw(); });
+      $$("[data-rx]").forEach(e => e.onclick = () => { keep(); if (rows.length > 1) rows.splice(+e.dataset.rx, 1); draw(); });
+      $("#pu_add").onclick = () => { keep(); rows.push({ productId: S.products[0].id, qty: 1, cost: "" }); draw(); };
+      $("#pu_x").onclick = closeModal;
+      $("#pu_s").onclick = guard(async () => { keep(); await api("/purchases", "POST", { partyId: pu.partyId, date: pu.date, invoiceNo: pu.invoiceNo, paid: pu.paid, payMode: pu.payMode, items: rows.map(r => ({ productId: r.productId, qty: r.qty, cost: r.cost })) }); closeModal(); toast("Purchase saved, stock updated ✔"); await refresh(); });
+    };
+    const pu = { partyId: S.parties[0].id, date: isoDate(new Date()), invoiceNo: "", paid: "", payMode: "Cash" };
+    draw();
+  }
+
+  // ---------- expenses ----------
+  views.expenses = v => {
+    const month = isoDate(new Date()).slice(0, 7), tot = S.expenses.reduce((t, x) => t + x.amount, 0), mon = S.expenses.filter(x => x.date.slice(0, 7) === month).reduce((t, x) => t + x.amount, 0);
+    const byCat = {}; S.expenses.filter(x => x.date.slice(0, 7) === month).forEach(x => { byCat[x.category] = (byCat[x.category] || 0) + x.amount; });
+    v.innerHTML = `<h2>Expenses</h2><div class="grid g4" style="margin-bottom:14px"><div class="gk gk-red"><div class="l">THIS MONTH</div><div class="v">${inr(mon)}</div><div class="s">All time ${inr(tot)}</div></div></div>
+      <div class="grid g2"><div class="card"><h3>Add expense</h3><form id="ef"><div class="row2"><div><label>Date</label><input type="date" id="e_d" value="${isoDate(new Date())}"></div><div><label>Amount (₹)</label><input type="number" id="e_a" min="1" required></div></div><div class="row2"><div><label>Category</label><select id="e_c">${S.expCats.map(c => `<option>${esc(c)}</option>`).join("")}</select></div><div><label>Mode</label><select id="e_m"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank</option></select></div></div><label>Note</label><input id="e_n" maxlength="200"><button class="btn" style="margin-top:14px;width:100%">Add expense</button></form></div>
+      <div class="card"><h3>This month by category</h3>${Object.keys(byCat).length ? `<table>${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, a]) => `<tr><td>${esc(k)}</td><td class="r b">${inr(a)}</td></tr>`).join("")}</table>` : '<p class="mut">No expenses this month.</p>'}</div></div>
+      <div class="card tw" style="margin-top:14px"><table><tr><th>Date</th><th>Category</th><th>Note</th><th>Mode</th><th class="r">Amount</th><th></th></tr>${S.expenses.map(x => `<tr><td class="small">${esc(x.date)}</td><td>${esc(x.category)}</td><td class="small">${esc(x.note)}</td><td class="small">${esc(x.payMode)}</td><td class="r b">${inr(x.amount)}</td><td class="r"><button class="btn bad sm" data-ex="${esc(x.id)}">Remove</button></td></tr>`).join("") || '<tr><td colspan="6" class="mut">No expenses yet.</td></tr>'}</table></div>`;
+    $("#ef").onsubmit = guard(async e => { e.preventDefault(); await api("/expenses", "POST", { date: $("#e_d").value, amount: $("#e_a").value, category: $("#e_c").value, payMode: $("#e_m").value, note: $("#e_n").value }); toast("Expense added ✔"); await refresh(); });
+    $$("[data-ex]").forEach(b => b.onclick = guard(async () => { if (!confirm("Remove this expense?")) return; await api("/expenses/" + b.dataset.ex, "DELETE"); toast("Removed"); await refresh(); }));
+  };
 
   // ---------- deals ----------
   views.deals = async v => {

@@ -55,6 +55,29 @@ module.exports = async function run(BASE) {
   ok("hidden deal not public / not orderable", !(await call("GET", "/api/deals")).j.deals.some(d => d.id === did) && (await call("POST", "/api/orders", { items: [{ key: "deal|" + did, qty: 1 }], paymentMethod: "store" }, su.j.token)).s === 400);
   ok("deal removed", (await call("DELETE", "/api/admin/deals/" + did, null, A)).s === 200);
 
+  // parties / purchases / expenses
+  ok("parties need admin", (await call("GET", "/api/admin/parties")).s === 401);
+  ok("party name required", (await call("POST", "/api/admin/parties", { name: "" }, A)).s === 400);
+  const pa = await call("POST", "/api/admin/parties", { name: "Test Supplier", phone: "9876501234", gstin: "33aaaaa0000a1z5" }, A);
+  const paid0 = pa.j.party && pa.j.party.id; ok("party created", pa.s === 201 && pa.j.party.gstin === "33AAAAA0000A1Z5");
+  const stockBefore = (await call("GET", "/api/admin/products", null, A)).j.products[0];
+  const pu = await call("POST", "/api/admin/purchases", { partyId: paid0, invoiceNo: "INV-1", items: [{ productId: stockBefore.id, qty: 5, cost: 100 }], paid: 200, payMode: "Cash" }, A);
+  ok("purchase saved, partial", pu.s === 201 && pu.j.purchase.total === 500 && pu.j.purchase.status === "Partial", JSON.stringify(pu.j));
+  ok("purchase increases stock", (await call("GET", "/api/admin/products", null, A)).j.products[0].stock === stockBefore.stock + 5);
+  ok("purchase bad product rejected", (await call("POST", "/api/admin/purchases", { partyId: paid0, items: [{ productId: "nope", qty: 1, cost: 5 }] }, A)).s === 400);
+  ok("pay over due is capped", (await call("POST", `/api/admin/purchases/${pu.j.purchase.id}/pay`, { amount: 9999 }, A)).j.purchase.status === "Paid");
+  const pl = (await call("GET", "/api/admin/parties", null, A)).j.parties.find(p => p.id === paid0);
+  ok("party ledger", pl.billed === 500 && pl.paid === 500 && pl.due === 0);
+  ok("party with bills cannot be removed", (await call("DELETE", "/api/admin/parties/" + paid0, null, A)).s === 409);
+  await call("DELETE", "/api/admin/purchases/" + pu.j.purchase.id, null, A);
+  ok("cancelled purchase removes stock", (await call("GET", "/api/admin/products", null, A)).j.products[0].stock === stockBefore.stock);
+  ok("expense validation", (await call("POST", "/api/admin/expenses", { amount: 0, category: "Rent" }, A)).s === 400);
+  const ex = await call("POST", "/api/admin/expenses", { amount: 1500, category: "Rent", note: "Shop rent" }, A);
+  ok("expense added", ex.s === 201);
+  const sm2 = (await call("GET", "/api/admin/summary", null, A)).j;
+  ok("summary has expenses/payables", sm2.expensesTotal >= 1500 && sm2.payables === 0);
+  ok("expense removed", (await call("DELETE", "/api/admin/expenses/" + ex.j.expense.id, null, A)).s === 200);
+
   // settings + service slots
   const st = await call("PUT", "/api/admin/settings", { slotCapacity: 1, gstin: "33abcde1234f1z5" }, A);
   ok("settings saved", st.s === 200 && st.j.settings.slotCapacity === 1 && st.j.settings.gstin === "33ABCDE1234F1Z5");
