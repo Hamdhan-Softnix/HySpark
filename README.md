@@ -11,6 +11,7 @@ repair booking and an **admin dashboard**.
 | `frontend/` | Storefront SPA (`index.html`, vanilla JS) and admin dashboard (`admin.html`, `admin.js`) |
 | `backend/server.js` | Dependency-free Node server: static files + REST API |
 | `backend/catalog.js` | Server-side pricing from the same catalogue (browser prices are never trusted) |
+| `backend/sms.js`, `backend/messages.js` | SMS providers (Fast2SMS/Twilio) and message texts |
 | `backend/store.js` | Storage: Upstash Redis in production, JSON file locally |
 | `build-vercel.js` | Builds `.vercel/output` (static + `/api` function) |
 | `tests/` | `npm test`: API + browser-flow + admin tests with mock Razorpay/Twilio |
@@ -19,7 +20,8 @@ repair booking and an **admin dashboard**.
 - **Payments:** at checkout the customer picks *Pay Online* (Razorpay: UPI/cards/netbanking) or *Pay at Store/on Delivery*.
   The server re-prices the cart, creates a Razorpay order, and confirms payment by verifying Razorpay's HMAC signature
   (plus an optional webhook as a safety net). Abandoned payments stay as **Awaiting Payment** with a *Pay Now* button.
-- **OTP login:** Twilio Verify sends a real SMS. Without Twilio keys, OTP login is hidden in production (demo code `4821` works only locally).
+- **SMS notifications:** customers get an SMS when their order is placed/paid and whenever the admin changes the order or repair-ticket status; the shop owner (`OWNER_PHONE`) gets an alert for every new order/repair. Admin can switch customer SMS on/off per update (checkbox in the dashboard). A failed SMS never blocks an order and is noted in the order history.
+- **OTP login:** a 6-digit OTP is sent by SMS (5-minute expiry, single use, locked after 5 wrong tries). Without any SMS provider, OTP login is hidden in production (demo code `4821` works only locally).
 - **Admin dashboard (`/admin`):** password login; summary cards, order list with search/filter, change order status & payment status,
   repair-ticket status, customer list. Customers see status changes on their *My Orders* / *Repair Tickets* pages.
 - **Security:** scrypt password hashing, signed session tokens, rate-limited auth, server-side price/total calculation,
@@ -32,7 +34,10 @@ repair booking and an **admin dashboard**.
 | `ADMIN_PASSWORD` | Admin dashboard login |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Online payments (without them only Pay-at-Store is offered) |
 | `RAZORPAY_WEBHOOK_SECRET` | Optional. Webhook URL: `https://<domain>/api/razorpay/webhook`, events `payment.captured`, `order.paid` |
-| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SID` | SMS OTP login (Twilio Verify service) |
+| `FAST2SMS_API_KEY` (optional `FAST2SMS_ROUTE`, default `q`) | **SMS** notifications + OTP via Fast2SMS (India) |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` + `TWILIO_FROM` or `TWILIO_MESSAGING_SID` | SMS via Twilio instead (add `TWILIO_VERIFY_SID` to use Twilio Verify for OTP) |
+| `OWNER_PHONE` | 10-digit number that receives new-order / new-repair alerts |
+| `SMS_PROVIDER` | Optional: force `fast2sms` or `twilio` when both are configured |
 | `JWT_SECRET` | Optional; otherwise generated and stored in the DB |
 | `OTP_DEMO=1` | Force demo OTP (code 4821) — never use in production |
 

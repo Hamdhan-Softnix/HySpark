@@ -6,6 +6,7 @@
   let tab = "orders";
   let orders = [], tickets = [], customers = [], summary = null, statuses = { order: [], ticket: [] };
   let filter = "All", query = "", openId = null, timer = null;
+  const notifyOn = () => { const c = document.getElementById("notify"); return c ? c.checked : true; };
 
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const inr = n => "₹" + Number(n || 0).toLocaleString("en-IN");
@@ -127,7 +128,7 @@
     root.innerHTML = `
       <header>
         <div class="brand"><b>HS</b> HySpark Admin</div>
-        <div><button id="refresh">Refresh</button> <button id="logout">Sign out</button></div>
+        <div style="display:flex;gap:10px;align-items:center">${s.smsEnabled ? `<label title="Send an SMS to the customer when you change a status"><input type="checkbox" id="notify" ${localStorage.getItem("hyspark_notify") === "0" ? "" : "checked"} /> SMS customer</label>` : `<span class="mut" title="Add FAST2SMS_API_KEY in Vercel to enable">SMS off</span>`}${s.ownerAlerts ? "" : ""}<button id="refresh">Refresh</button> <button id="logout">Sign out</button></div>
       </header>
       <main>
         <div class="cards">
@@ -153,6 +154,7 @@
 
   function wire() {
     document.getElementById("logout").onclick = () => logout(false);
+    const nt = document.getElementById("notify"); if (nt) nt.onchange = () => localStorage.setItem("hyspark_notify", nt.checked ? "1" : "0");
     document.getElementById("refresh").onclick = async () => { try { await load(); render(); toast("Refreshed"); } catch (e) { toast(e.message); } };
     document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
     const q = document.getElementById("q");
@@ -171,9 +173,9 @@
       document.getElementById("view").innerHTML = ordersView(); wire2(); const nq = document.getElementById("q"); nq.focus(); nq.setSelectionRange(pos, pos);
     };
     document.querySelectorAll("[data-open]").forEach(r => r.onclick = () => { openId = openId === r.dataset.open ? null : r.dataset.open; render(); });
-    document.querySelectorAll("[data-order-status]").forEach(s => s.onchange = () => patch("/orders/" + s.dataset.orderStatus, { status: s.value }, "Order updated"));
+    document.querySelectorAll("[data-order-status]").forEach(s => s.onchange = () => patch("/orders/" + s.dataset.orderStatus, { status: s.value, notify: notifyOn() }, "Order updated"));
     document.querySelectorAll("[data-order-pay]").forEach(s => s.onchange = () => patch("/orders/" + s.dataset.orderPay, { paymentStatus: s.value }, "Payment updated"));
-    document.querySelectorAll("[data-ticket-status]").forEach(s => s.onchange = () => patch("/tickets/" + s.dataset.ticketStatus, { status: s.value }, "Ticket updated"));
+    document.querySelectorAll("[data-ticket-status]").forEach(s => s.onchange = () => patch("/tickets/" + s.dataset.ticketStatus, { status: s.value, notify: notifyOn() }, "Ticket updated"));
   }
 
   async function start() {

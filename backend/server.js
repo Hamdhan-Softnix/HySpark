@@ -10,6 +10,9 @@ const PORT = process.env.PORT || 3000;
 const FRONTEND_DIR = path.join(__dirname, "..", "frontend");
 const store = require("./store");
 const catalog = require("./catalog");
+const sms = require("./sms");
+const { orderSms, ticketSms, ascii } = require("./messages");
+const OWNER_PHONE = process.env.OWNER_PHONE || ""; // shop owner gets an SMS for every new order / repair
 
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const ADMIN_TTL_MS = 12 * 60 * 60 * 1000;
@@ -25,9 +28,25 @@ const TWILIO_VERIFY = process.env.TWILIO_VERIFY_SID || "";
 const TWILIO_BASE = process.env.TWILIO_VERIFY_BASE || "https://verify.twilio.com";
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
 const razorpayOn = !!(RZP_KEY_ID && RZP_KEY_SECRET);
-// OTP mode: real SMS via Twilio Verify; "demo" (fixed code 4821) only for local dev / OTP_DEMO=1; else off.
+// OTP mode: "sms" = Twilio Verify; "sms-own" = we generate the code and send it via the SMS provider (Fast2SMS/Twilio);
+// "demo" (fixed code 4821) only for local dev / OTP_DEMO=1; else "off".
 const otpMode = (TWILIO_SID && TWILIO_TOKEN && TWILIO_VERIFY) ? "sms"
+  : sms.enabled ? "sms-own"
   : (process.env.OTP_DEMO === "1" || (!process.env.VERCEL && process.env.NODE_ENV !== "production")) ? "demo" : "off";
+
+// ---- SMS notification helpers ----
+// Sends a customer SMS and records the outcome in the record's history. Never throws.
+async function notifyCustomer(rec, text) {
+  if (!sms.enabled || !text) return;
+  const r = await sms.send(rec.customer.phone, text);
+  (rec.history = rec.history || []).push({ at: new Date().toISOString(), event: r.ok ? "SMS sent to customer" : "SMS to customer failed" });
+}
+async function notifyOwner(text) {
+  if (sms.enabled && OWNER_PHONE) await sms.send(OWNER_PHONE, text);
+}
+async function otpHash(phone, code) {
+  return crypto.createHmac("sha256", await getSecret()).update(phone + ":" + code).digest("hex");
+}
 
 // Signing secret: JWT_SECRET env var, else a random one persisted in the store.
 let secretPromise = null;
@@ -228,7 +247,7 @@ async function handleApi(req, res, pathname) {
   const m = req.method;
   if (pathname === "/api/health") return send(res, 200, { ok: true });
   if (m === "GET" && pathname === "/api/config") {
-    return send(res, 200, { razorpayKeyId: razorpayOn ? RZP_KEY_ID : null, otp: otpMode, adminEnabled: !!ADMIN_PASSWORD });
+    return send(res, 200, { razorpayKeyId: razorpayOn ? RZP_KEY_ID : null, otp: otpMode, adminEnabled: !!ADMIN_PASSWORD, sms: sms.enabled });
   }
 
   let raw = "", body = {};
@@ -249,7 +268,10 @@ async function handleApi(req, res, pathname) {
     if ((body.event === "payment.captured" || body.event === "order.paid") && pay && pay.order_id) {
       const oid = await store.getIndex("rzp:" + pay.order_id);
       const order = oid && await store.getRecord("order", oid);
-      if (order && markPaid(order, pay.id)) await store.saveRecord("order", order);
+      if (order && markPaid(order, pay.id)) {
+        await Promise.all([notifyCustomer(order, orderSms.paid(order)), notifyOwner(`HySpark: Payment Rs.${order.total} received for order #${order.id}`)]);
+        await store.saveRecord("order", order);
+      }
     }
     return send(res, 200, { ok: true });
   }
@@ -305,6 +327,11 @@ async function handleApi(req, res, pathname) {
     if (otpMode === "sms") {
       const r = await twilio("Verifications", { To: "+91" + phone, Channel: "sms" });
       if (!r.ok) return send(res, 502, { error: "Could not send OTP. Please try again." });
+    } else if (otpMode === "sms-own") {
+      const code = String(crypto.randomInt(100000, 1000000));
+      await store.setIndex("otp:" + phone, JSON.stringify({ h: await otpHash(phone, code), exp: Date.now() + 5 * 60_000, tries: 0 }));
+      const r = await sms.send(phone, `HySpark: ${code} is your login OTP. Valid for 5 minutes. Do not share it with anyone.`);
+      if (!r.ok) return send(res, 502, { error: "Could not send the SMS. Please try again or use your password." });
     }
     return send(res, 200, { ok: true, demo: otpMode === "demo" });
   }
@@ -320,6 +347,15 @@ async function handleApi(req, res, pathname) {
     if (otpMode === "sms") {
       const r = await twilio("VerificationCheck", { To: "+91" + phone, Code: code });
       approved = r.ok && r.data.status === "approved";
+    } else if (otpMode === "sms-own") {
+      const raw = await store.getIndex("otp:" + phone);
+      const rec = raw ? JSON.parse(raw) : null;
+      if (rec && rec.exp > Date.now() && rec.tries < 5) {
+        rec.tries++;
+        const given = await otpHash(phone, code);
+        approved = rec.h.length === given.length && crypto.timingSafeEqual(Buffer.from(rec.h), Buffer.from(given));
+        await store.setIndex("otp:" + phone, approved ? "" : JSON.stringify(rec)); // one-time use / count attempts
+      }
     } else {
       approved = code === "4821";
     }
@@ -349,7 +385,7 @@ async function handleApi(req, res, pathname) {
         pendingPayment: orders.filter(o => o.status === "Awaiting Payment").length,
         activeOrders: orders.filter(o => !["Delivered", "Cancelled"].includes(o.status)).length,
         activeTickets: tickets.filter(t => !["Completed", "Cancelled"].includes(t.status)).length,
-        customers: users.length, byStatus
+        customers: users.length, byStatus, smsEnabled: sms.enabled, ownerAlerts: !!OWNER_PHONE
       });
     }
     if (m === "GET" && pathname === "/api/admin/orders") {
@@ -367,6 +403,7 @@ async function handleApi(req, res, pathname) {
       const order = await store.getRecord("order", mm[1]);
       if (!order) return send(res, 404, { error: "Order not found" });
       order.history = order.history || [];
+      const prevStatus = order.status;
       if (body.status) {
         if (!ORDER_STATUSES.includes(body.status)) return send(res, 400, { error: "Invalid status" });
         order.status = body.status;
@@ -375,6 +412,7 @@ async function handleApi(req, res, pathname) {
           if (order.paymentMethod === "store") order.paymentStatus = "paid";
         }
         order.history.push({ at: new Date().toISOString(), event: "Status → " + body.status });
+        if (body.notify !== false && body.status !== prevStatus) await notifyCustomer(order, orderSms.status(order, body.status));
       }
       if (body.paymentStatus) {
         if (!["pending", "paid", "pay_at_store", "failed", "refunded"].includes(body.paymentStatus)) return send(res, 400, { error: "Invalid payment status" });
@@ -388,8 +426,10 @@ async function handleApi(req, res, pathname) {
       const t = await store.getRecord("ticket", mm[1]);
       if (!t) return send(res, 404, { error: "Ticket not found" });
       if (!TICKET_STATUSES.includes(body.status)) return send(res, 400, { error: "Invalid status" });
+      const prevT = t.status;
       t.status = body.status;
       (t.history = t.history || []).push({ at: new Date().toISOString(), event: "Status → " + body.status });
+      if (body.notify !== false && body.status !== prevT) await notifyCustomer(t, ticketSms.status(t, body.status));
       await store.saveRecord("ticket", t);
       return send(res, 200, { ticket: t });
     }
@@ -438,6 +478,13 @@ async function handleApi(req, res, pathname) {
     }
     while (!(await store.createRecord("order", order))) order.id = newId();
     if (order.rzpOrderId) await store.setIndex("rzp:" + order.rzpOrderId, order.id);
+    if (paymentMethod === "store" && sms.enabled) {
+      await Promise.all([
+        notifyCustomer(order, orderSms.placed(order)),
+        notifyOwner(`HySpark: New order #${order.id} Rs.${order.total} from ${ascii(user.name)} ${user.phone}`)
+      ]);
+      await store.saveRecord("order", order);
+    }
     return send(res, 201, { order: clientOrder(order), razorpay: order.rzpOrderId ? rzpParams(order, user) : null });
   }
 
@@ -457,7 +504,10 @@ async function handleApi(req, res, pathname) {
     const oid = await store.getIndex("rzp:" + rzpOrderId);
     const order = oid && await store.getRecord("order", oid);
     if (!order || order.userId !== user.id) return send(res, 404, { error: "Order not found" });
-    if (markPaid(order, paymentId)) await store.saveRecord("order", order);
+    if (markPaid(order, paymentId)) {
+      await Promise.all([notifyCustomer(order, orderSms.paid(order)), notifyOwner(`HySpark: New PAID order #${order.id} Rs.${order.total} from ${ascii(user.name)} ${user.phone}`)]);
+      await store.saveRecord("order", order);
+    }
     return send(res, 200, { order: clientOrder(order) });
   }
 
@@ -470,6 +520,13 @@ async function handleApi(req, res, pathname) {
       history: [{ at: new Date().toISOString(), event: "Ticket created" }]
     };
     while (!(await store.createRecord("ticket", ticket))) ticket.id = newId();
+    if (sms.enabled) {
+      await Promise.all([
+        notifyCustomer(ticket, ticketSms.created(ticket)),
+        notifyOwner(ascii(`HySpark: New repair #${ticket.id} ${ticket.title} from ${user.name} ${user.phone}`))
+      ]);
+      await store.saveRecord("ticket", ticket);
+    }
     return send(res, 201, { ticket: clientTicket(ticket) });
   }
 
@@ -514,5 +571,5 @@ function handler(req, res) {
 module.exports = handler;
 if (require.main === module) {
   http.createServer(handler).listen(PORT, () =>
-    console.log(`HySpark running on http://localhost:${PORT} (payments: ${razorpayOn ? "razorpay" : "store-only"}, otp: ${otpMode}, admin: ${ADMIN_PASSWORD ? "on" : "off"})`));
+    console.log(`HySpark running on http://localhost:${PORT} (payments: ${razorpayOn ? "razorpay" : "store-only"}, otp: ${otpMode}, sms: ${sms.provider || "off"}, admin: ${ADMIN_PASSWORD ? "on" : "off"})`));
 }
