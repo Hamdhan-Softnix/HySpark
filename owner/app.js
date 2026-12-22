@@ -68,13 +68,40 @@
   }
 
   // ---------- shell / routing ----------
-  const NAV = [["dashboard", "📊", "Dashboard"], ["pos", "🧾", "New Sale (POS)"], ["parties", "🤝", "Parties"], ["purchase", "📥", "Purchase"], ["expenses", "💸", "Expenses"], ["transaction", "🔁", "Transaction"], ["accounting", "📒", "Accounting"], ["products", "📦", "Products & Stock"], ["deals", "🏷️", "Deals & Offers"], ["orders", "🛒", "Orders & Sales"], ["service", "🛠️", "Service Desk"], ["customers", "👥", "Customers"], ["reports", "📈", "Reports"], ["settings", "⚙️", "Settings"]];
+  // [first route, icon, label, all routes that light it up]
+  const NAV = [
+    [null, [["dashboard", "🏠", "Home", ["dashboard"]], ["pos", "🧾", "New Sale", ["pos"]], ["orders", "🛒", "Orders", ["orders"]], ["service", "🛠️", "Service Bookings", ["service"]]]],
+    ["SHOP", [["products", "📦", "Products & Stock", ["products"]], ["deals", "🏷️", "Offers", ["deals"]], ["customers", "👥", "Customers", ["customers"]]]],
+    ["BUYING", [["purchase", "📥", "Purchases & Suppliers", ["purchase", "parties"]]]],
+    ["MONEY", [["expenses", "💸", "Expenses", ["expenses"]], ["accounting", "📒", "Profit & Reports", ["accounting", "transaction", "reports"]]]],
+    [null, [["settings", "⚙️", "Settings", ["settings"]]]]
+  ];
+  const PAGES = {
+    dashboard: ["Home", "Your shop at a glance."],
+    pos: ["New Sale", "Bill a customer at the counter. Tap products to add them."],
+    orders: ["Orders", "Orders from the website and the counter. Change the status as you work on them."],
+    service: ["Service Bookings", "Book repair time slots and track repair jobs."],
+    products: ["Products & Stock", "Add products, change price and stock. The website updates instantly."],
+    deals: ["Offers", "Special offers shown on the website's Deals page."],
+    customers: ["Customers", "People who signed up on your website."],
+    purchase: ["Purchases", "Record stock you buy. Stock goes up automatically."],
+    parties: ["Suppliers", "The people you buy stock from, and what you owe them."],
+    expenses: ["Expenses", "Shop costs like rent, salary and electricity."],
+    accounting: ["Profit & Dues", "Your profit, money to receive and money to pay."],
+    transaction: ["Money Book", "Every rupee that came in or went out."],
+    reports: ["Sales Report", "Sales by day, product and category. Download as CSV."],
+    settings: ["Settings", "Your password, shop details and service time slots."]
+  };
+  const TABS = {
+    purchase: [["purchase", "Purchases"], ["parties", "Suppliers"]], parties: [["purchase", "Purchases"], ["parties", "Suppliers"]],
+    accounting: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]], transaction: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]], reports: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]]
+  };
   const route = () => (location.hash.replace("#", "") || "dashboard").split("?")[0];
   function renderShell() {
     $("#app").innerHTML = `<div class="shell"><aside class="side" id="side"><div class="brand">HySpark<small>Owner • Business Manager</small></div>
-      ${NAV.map(([k, i, l]) => `<a data-r="${k}" href="#${k}"><span>${i}</span>${l}</a>`).join("")}<div class="grow"></div>
+      ${NAV.map(([h, items]) => (h ? `<div class="navh">${h}</div>` : "") + items.map(([k, i, l, rs]) => `<a data-r="${k}" data-rs="${rs.join(",")}" href="#${k}"><span>${i}</span>${l}</a>`).join("")).join("")}<div class="grow"></div>
       <a href="/" target="_blank" rel="noopener"><span>🏬</span>View storefront</a><button class="out" id="lo">Sign out</button></aside>
-      <div class="mainwrap"><header class="top"><button class="menu-btn" id="mb" aria-label="Menu">☰</button><input id="gs" class="gsearch" placeholder="Search products, orders, customers…"><span class="sp"></span><button class="themebtn" id="tb" title="Dark / light mode" aria-label="Toggle dark mode"></button><span class="who" title="Signed in as owner">Owner</span></header><main><div id="view"></div></main></div></div>`;
+      <div class="mainwrap"><header class="top"><button class="menu-btn" id="mb" aria-label="Menu">☰</button><input id="gs" class="gsearch" placeholder="Search products…"><span class="sp"></span><button class="themebtn" id="tb" title="Dark / light mode" aria-label="Toggle dark mode"></button><span class="who" title="Signed in as owner">Owner</span></header><main><div id="view"></div></main></div></div>`;
     $("#gs").onkeydown = e => { if (e.key !== "Enter") return; const q = e.target.value.trim(); if (!q) return; pf.q = q; of.q = ""; location.hash = "products"; if (route() === "products") show(); };
     $("#lo").onclick = () => logout();
     const tb = $("#tb"), paint = () => { tb.textContent = document.documentElement.dataset.theme === "dark" ? "☀️" : "🌙"; };
@@ -87,8 +114,11 @@
   function show() {
     if (!S.settings) return;
     const r = route();
-    $$("#side a[data-r]").forEach(a => a.classList.toggle("on", a.dataset.r === r));
-    const v = $("#view"); if (!v) return;
+    $$("#side a[data-r]").forEach(a => a.classList.toggle("on", a.dataset.rs.split(",").includes(r)));
+    const root = $("#view"); if (!root) return;
+    const pg = PAGES[r] || PAGES.dashboard, tabs = TABS[r];
+    root.innerHTML = `${tabs ? `<div class="tabs">${tabs.map(([k, l]) => `<a href="#${k}" class="${k === r ? "on" : ""}">${l}</a>`).join("")}</div>` : ""}<h1 class="ptitle">${pg[0]}</h1><p class="help">${pg[1]}</p><div id="vbody"></div>`;
+    const v = $("#vbody");
     (views[r] || views.dashboard)(v);
     window.scrollTo(0, 0);
   }
@@ -99,51 +129,32 @@
   views.dashboard = v => {
     const sm = S.summary, today = isoDate(new Date());
     const live = S.orders.filter(o => o.status !== "Cancelled" && o.paymentStatus === "paid");
-    const N = 30, days = [...Array(N)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (N - 1 - i)); return isoDate(d); });
-    const val = Object.fromEntries(days.map(d => [d, 0])), cnt = Object.fromEntries(days.map(d => [d, 0]));
-    live.forEach(o => { const d = dayOf(o.createdAt); if (d in val) { val[d] += o.total; cnt[d]++; } });
-    const periodSales = days.reduce((t, d) => t + val[d], 0), periodOrders = days.reduce((t, d) => t + cnt[d], 0);
-    const receivables = S.orders.filter(o => o.status !== "Cancelled" && o.paymentStatus !== "paid" && o.paymentStatus !== "refunded").reduce((t, o) => t + o.total, 0);
+    const days = [...Array(14)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (13 - i)); return isoDate(d); });
+    const val = Object.fromEntries(days.map(d => [d, 0]));
+    live.forEach(o => { const d = dayOf(o.createdAt); if (d in val) val[d] += o.total; });
+    const mx = Math.max(1, ...Object.values(val));
+    const toReceive = S.orders.filter(o => o.status !== "Cancelled" && !["paid", "refunded"].includes(o.paymentStatus)).reduce((t, o) => t + o.total, 0);
     const tracked = S.products.filter(p => p.active !== false && p.stock !== null && p.stock !== undefined);
-    const lowAt = p => p.lowStockAt || S.settings.lowStock;
-    const low = tracked.filter(p => p.stock > 0 && p.stock <= lowAt(p)), out = tracked.filter(p => p.stock <= 0);
-    const cutoff = isoDate(new Date(Date.now() - 30 * 864e5)), sold = new Set();
-    S.orders.filter(o => o.status !== "Cancelled" && dayOf(o.createdAt) >= cutoff).forEach(o => (o.items || []).forEach(l => sold.add(l.productId)));
-    const dead = tracked.filter(p => p.stock > 0 && !sold.has(p.id));
-    const healthy = Math.max(0, tracked.length - low.length - out.length - dead.length);
-    const stockValue = tracked.reduce((t, p) => t + p.price * p.stock, 0), units = tracked.reduce((t, p) => t + p.stock, 0);
-    // donut (conic-gradient)
-    const parts = [[low.length, "#f59e0b"], [out.length, "#ef4444"], [dead.length, "#8b5cf6"], [healthy, "#10b981"]];
-    const tot = parts.reduce((t, p) => t + p[0], 0) || 1; let acc = 0;
-    const conic = parts.map(([n, c]) => { const from = acc / tot * 100; acc += n; return c + " " + from + "% " + acc / tot * 100 + "%"; }).join(",");
-    // line chart
-    const W = 600, H = 190, mx = Math.max(1, ...Object.values(val)), mc = Math.max(1, ...Object.values(cnt));
-    const x = i => 10 + i * (W - 20) / (N - 1);
-    const pts = k => days.map((d, i) => x(i) + "," + (H - 15 - (k === "v" ? val[d] / mx : cnt[d] / mc) * (H - 40))).join(" ");
-    const stockRows = (list, kind) => list.length ? list.slice(0, 5).map(p => `<div class="srow"><img class="thumb" src="${esc(p.imageHome)}" alt="" loading="lazy"><div class="grow"><div class="b">${esc(p.name)}</div><div class="small mut">${esc(p.category)} • Stock: ${p.stock}</div></div><div class="r"><div class="b">${inr(p.price)}</div>${pill(kind, kind === "Out of stock" ? "bad" : kind === "Dead" ? "pri" : "warn")}</div></div>`).join("") : `<p class="mut" style="padding:18px 0;text-align:center">✓ Nothing here</p>`;
-    const upcoming = S.tickets.filter(t => t.date >= today && !["Completed", "Cancelled"].includes(t.status)).sort((a, b) => (a.date + a.slot).localeCompare(b.date + b.slot)).slice(0, 5);
-    v.innerHTML = `<div class="bar"><h2 style="margin:0">Dashboard</h2><span class="sp"></span><a class="btn" href="#pos">🧾 New sale</a><a class="btn sec" href="#service">🛠️ Book service</a></div>
+    const low = tracked.filter(p => p.stock > 0 && p.stock <= (p.lowStockAt || S.settings.lowStock)), out = tracked.filter(p => p.stock <= 0);
+    const newOrders = S.orders.filter(o => ["Confirmed", "Awaiting Payment"].includes(o.status)).length;
+    const todayJobs = S.tickets.filter(t => t.date === today && !["Completed", "Cancelled"].includes(t.status)).length;
+    const todo = [
+      [newOrders, "new order(s) to process", "orders", "warn"], [todayJobs, "service job(s) booked for today", "service", "warn"],
+      [out.length, "product(s) out of stock", "products", "bad"], [low.length, "product(s) running low", "products", "warn"], [sm.payables > 0 ? 1 : 0, "supplier payment due: " + inr(sm.payables), "purchase", "warn"]
+    ].filter(x => x[0]);
+    const upcoming = S.tickets.filter(t => t.date >= today && !["Completed", "Cancelled"].includes(t.status)).sort((a, b) => (a.date + a.slot).localeCompare(b.date + b.slot)).slice(0, 4);
+    v.innerHTML = `<div class="bar"><a class="btn" href="#pos">🧾 New sale</a><a class="btn sec" href="#service">🛠️ Book service</a><a class="btn sec" href="#products">📦 Add product</a></div>
       <div class="grid g4">
-        <div class="gk gk-green"><div class="l">TOTAL REVENUE</div><div class="v">${inr(sm.revenue)}</div><div class="s">Today ${inr(sm.salesToday)} • Month ${inr(sm.salesMonth)}</div></div>
-        <div class="gk gk-orange"><div class="l">RECEIVABLES</div><div class="v">${inr(receivables)}</div><div class="s">${sm.pendingPayment} awaiting payment • ${sm.activeOrders} open orders</div></div>
-        <div class="gk gk-purple"><div class="l">PAYABLES</div><div class="v">${inr(sm.payables)}</div><div class="s">owed to suppliers • ${S.parties.length} parties</div></div>
-        <div class="gk gk-red"><div class="l">TOTAL EXPENSES</div><div class="v">${inr(sm.expensesTotal)}</div><div class="s">This month ${inr(sm.expensesMonth)} • Net month ${inr(sm.salesMonth - sm.expensesMonth)}</div></div>
+        <div class="gk gk-green"><div class="l">TODAY'S SALES</div><div class="v">${inr(sm.salesToday)}</div><div class="s">${sm.ordersToday} order(s) today</div></div>
+        <div class="gk gk-purple"><div class="l">THIS MONTH</div><div class="v">${inr(sm.salesMonth)}</div><div class="s">Expenses ${inr(sm.expensesMonth)}</div></div>
+        <div class="gk gk-orange"><div class="l">TO RECEIVE</div><div class="v">${inr(toReceive)}</div><div class="s">unpaid customer orders</div></div>
+        <div class="gk gk-red"><div class="l">TO PAY</div><div class="v">${inr(sm.payables)}</div><div class="s">owed to suppliers</div></div>
       </div>
       <div class="grid g2" style="margin-top:16px">
-        <div class="card"><h3>Inventory health</h3><div class="muted-sub">Stock levels & product status</div>
-          <div class="donutrow"><div class="donut" style="background:conic-gradient(${conic})"><span>${tracked.length}<small>tracked</small></span></div>
-          <div class="legend"><div><i style="background:#f59e0b"></i>Low stock <b>${low.length}</b></div><div><i style="background:#ef4444"></i>Out of stock <b>${out.length}</b></div><div><i style="background:#8b5cf6"></i>Dead stock <b>${dead.length}</b></div><div><i style="background:#10b981"></i>Healthy <b>${healthy}</b></div></div></div>
-          <div class="grid" style="grid-template-columns:1fr 1fr 1fr;margin-top:10px"><div class="mini"><div class="small mut">Products</div><div class="b big">${sm.products}</div></div><div class="mini"><div class="small mut">Total stock</div><div class="b big">${units}</div></div><div class="mini"><div class="small mut">Stock value</div><div class="b big">${inr(stockValue)}</div></div></div>
-          <a class="more" href="#products">View inventory →</a></div>
-        <div class="card"><h3>Sales overview <span class="mut small">(last 30 days)</span></h3><div class="muted-sub"><span class="dot" style="background:#10b981"></span>Sales value &nbsp;<span class="dot" style="background:#3b82f6"></span>Orders</div>
-          <svg viewBox="0 0 ${W} ${H}" class="chart" preserveAspectRatio="none"><polygon points="10,${H - 15} ${pts("v")} ${W - 10},${H - 15}" fill="rgba(16,185,129,.15)"/><polyline points="${pts("v")}" fill="none" stroke="#10b981" stroke-width="2.5" vector-effect="non-scaling-stroke"/><polyline points="${pts("c")}" fill="none" stroke="#3b82f6" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
-          <div class="grid" style="grid-template-columns:1fr 1fr;margin-top:10px"><div class="mini"><div class="small mut">Sales value</div><div class="b big">${inr(periodSales)}</div></div><div class="mini"><div class="small mut">Total orders</div><div class="b big">${periodOrders}</div></div></div>
-          <a class="more" href="#orders">View sales →</a></div>
-        <div class="card"><h3>⚠️ Low stock <span class="mut small">${low.length} items</span></h3>${stockRows(low.sort((a, b) => a.stock - b.stock), "Low")}<a class="more" href="#products">View all →</a></div>
-        <div class="card"><h3>⛔ Out of stock <span class="mut small">${out.length} items</span></h3>${stockRows(out, "Out of stock")}<a class="more" href="#products">View all →</a></div>
-        <div class="card"><h3>💤 Dead stock <span class="mut small">${dead.length} items • no sale in 30 days</span></h3>${stockRows(dead, "Dead")}<a class="more" href="#products">View all →</a></div>
-        <div class="card"><h3>🛠️ Upcoming service bookings</h3>${upcoming.length ? upcoming.map(t => `<div class="srow"><div class="grow"><div class="b">${esc(t.title)}</div><div class="small mut">${esc(t.customer.name)} • ${esc(t.customer.phone)}</div></div><div class="r small"><b>${esc(t.date)}</b><br>${esc(t.slot || "")}</div></div>`).join("") : '<p class="mut" style="padding:18px 0;text-align:center">No upcoming bookings</p>'}<a class="more" href="#service">Open service desk →</a></div>
-        <div class="card" style="grid-column:1/-1"><h3>🛒 Recent orders</h3>${S.orders.length ? `<div class="tw"><table><tr><th>Order</th><th>Customer</th><th>Source</th><th>Status</th><th class="r">Total</th></tr>${S.orders.slice(0, 6).map(o => `<tr><td class="b">#${esc(o.id)}</td><td>${esc(o.customer.name)}</td><td>${o.source === "pos" ? "Counter" : "Website"}</td><td>${pill(o.status, stKind(o.status))}</td><td class="r b">${inr(o.total)}</td></tr>`).join("")}</table></div>` : '<p class="mut">No orders yet.</p>'}<a class="more" href="#orders">View all orders →</a></div>
+        <div class="card"><h3>Needs your attention</h3>${todo.length ? todo.map(([n, t, h, k]) => `<a class="todo" href="#${h}">${pill(String(n > 1 || k === "bad" ? n : "!"), k)} <span>${esc(t)}</span><span class="go">›</span></a>`).join("") : '<p class="mut" style="padding:14px 0;text-align:center">✓ All clear. Nothing needs attention.</p>'}</div>
+        <div class="card"><h3>Sales — last 14 days</h3><div class="bars">${days.map(d => `<div title="${d}: ${inr(val[d])}"><i style="height:${Math.round(val[d] / mx * 100)}%"></i>${d.slice(8)}</div>`).join("")}</div></div>
+        <div class="card"><h3>Latest orders</h3>${S.orders.length ? `<table>${S.orders.slice(0, 5).map(o => `<tr><td class="b">#${esc(o.id)}</td><td>${esc(o.customer.name)}</td><td>${pill(o.status, stKind(o.status))}</td><td class="r b">${inr(o.total)}</td></tr>`).join("")}</table>` : '<p class="mut">No orders yet.</p>'}<a class="more" href="#orders">See all orders →</a></div>
+        <div class="card"><h3>Coming service bookings</h3>${upcoming.length ? upcoming.map(t => `<div class="srow"><div class="grow"><div class="b">${esc(t.title)}</div><div class="small mut">${esc(t.customer.name)} • ${esc(t.customer.phone)}</div></div><div class="r small"><b>${esc(t.date)}</b><br>${esc(t.slot || "")}</div></div>`).join("") : '<p class="mut" style="padding:14px 0;text-align:center">No upcoming bookings</p>'}<a class="more" href="#service">Open service bookings →</a></div>
       </div>`;
   };
 
