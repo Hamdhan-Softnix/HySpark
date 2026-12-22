@@ -1,0 +1,15 @@
+// Builds .vercel/output (Vercel Build Output API v3): static frontend + one Node function for /api.
+const fs = require("fs"), path = require("path");
+const out = path.join(__dirname, ".vercel", "output");
+fs.rmSync(out, { recursive: true, force: true });
+fs.cpSync(path.join(__dirname, "frontend"), path.join(out, "static"), { recursive: true });
+const fn = path.join(out, "functions", "api", "index.func");
+fs.mkdirSync(path.join(fn, "backend"), { recursive: true });
+fs.copyFileSync(path.join(__dirname, "backend", "server.js"), path.join(fn, "backend", "server.js"));
+fs.writeFileSync(path.join(fn, "index.js"), 'module.exports = require("./backend/server.js");\n');
+fs.writeFileSync(path.join(fn, ".vc-config.json"), JSON.stringify({ runtime: "nodejs22.x", handler: "index.js", launcherType: "Nodejs" }));
+fs.writeFileSync(path.join(out, "config.json"), JSON.stringify({
+  version: 3,
+  routes: [{ src: "/api/(.*)", dest: "/api/index" }]
+}));
+console.log("built", out);

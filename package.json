@@ -4,7 +4,8 @@
   "description": "HySpark Mobiles — frontend + backend",
   "main": "backend/server.js",
   "scripts": {
-    "start": "node backend/server.js"
+    "start": "node backend/server.js",
+    "build:vercel": "node build-vercel.js"
   },
   "engines": {
     "node": ">=18"

@@ -7,15 +7,16 @@ const crypto = require("crypto");
 
 const PORT = process.env.PORT || 3000;
 const FRONTEND_DIR = path.join(__dirname, "..", "frontend");
-const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
+const DATA_DIR = process.env.DATA_DIR || (process.env.VERCEL ? require("os").tmpdir() : path.join(__dirname, "data"));
 const DB_FILE = path.join(DATA_DIR, "db.json");
-const SECRET = process.env.JWT_SECRET || loadOrCreateSecret();
+const SECRET = process.env.JWT_SECRET ||
+  (process.env.VERCEL ? require("crypto").createHash("sha256").update("hyspark|" + (process.env.VERCEL_PROJECT_ID || "") + (process.env.VERCEL_URL || "")).digest("hex") : loadOrCreateSecret());
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 function loadOrCreateSecret() {
-  const dir = process.env.DATA_DIR || path.join(__dirname, "data");
+  const dir = process.env.DATA_DIR || (process.env.VERCEL ? require("os").tmpdir() : path.join(__dirname, "data"));
   const file = path.join(dir, ".secret");
   fs.mkdirSync(dir, { recursive: true });
   if (fs.existsSync(file)) return fs.readFileSync(file, "utf8");
@@ -199,7 +200,7 @@ function serveStatic(req, res, pathname) {
   });
 }
 
-http.createServer((req, res) => {
+function handler(req, res) {
   const { pathname } = new URL(req.url, "http://localhost");
   if (pathname.startsWith("/api/")) {
     handleApi(req, res, pathname).catch(e => { console.error(e); send(res, 500, { error: "Server error" }); });
@@ -208,4 +209,9 @@ http.createServer((req, res) => {
   } else {
     send(res, 405, { error: "Method not allowed" });
   }
-}).listen(PORT, () => console.log(`HySpark running on http://localhost:${PORT}`));
+}
+
+module.exports = handler;
+if (require.main === module) {
+  http.createServer(handler).listen(PORT, () => console.log(`HySpark running on http://localhost:${PORT}`));
+}
