@@ -11,6 +11,7 @@
   const fmtDT = s => { const d = new Date(s); return isNaN(d) ? "" : d.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }); };
   const dayOf = s => isoDate(new Date(s));
 
+  const abs = u => (u && !/^(\/|https?:|data:)/.test(u) ? "/" + u : u || "");
   let token = sessionStorage.getItem(TK) || "";
   const S = { settings: null, products: [], categories: [], orders: [], tickets: [], customers: [], summary: null, meta: {} };
   const pos = { cart: [], q: "", payMode: "Cash", discount: 0, name: "", phone: "", note: "" };
@@ -53,7 +54,7 @@
   // ---------- data ----------
   async function loadAll() {
     const [sum, prod, ord, tk, cu, st] = await Promise.all([api("/summary"), api("/products"), api("/orders"), api("/tickets"), api("/customers"), api("/settings")]);
-    S.summary = sum; S.products = prod.products; S.categories = prod.categories; S.orders = ord.orders; S.orderStatuses = ord.statuses;
+    S.summary = sum; S.products = prod.products; S.products.forEach(p => { p.imageHome = abs(p.imageHome); }); S.categories = prod.categories; S.orders = ord.orders; S.orderStatuses = ord.statuses;
     S.tickets = tk.tickets; S.ticketStatuses = tk.statuses; S.services = tk.services; S.brands = tk.brands;
     S.customers = cu.customers; S.settings = st.settings;
   }
@@ -70,7 +71,8 @@
     $("#app").innerHTML = `<div class="shell"><aside class="side" id="side"><div class="brand">HySpark<small>Owner • Business Manager</small></div>
       ${NAV.map(([k, i, l]) => `<a data-r="${k}" href="#${k}"><span>${i}</span>${l}</a>`).join("")}<div class="grow"></div>
       <a href="/" target="_blank" rel="noopener"><span>🏬</span>View storefront</a><button class="out" id="lo">Sign out</button></aside>
-      <main><button class="btn ghost sm menu-btn" id="mb" style="margin-bottom:10px">☰ Menu</button><div id="view"></div></main></div>`;
+      <div class="mainwrap"><header class="top"><button class="menu-btn" id="mb" aria-label="Menu">☰</button><input id="gs" class="gsearch" placeholder="Search products, orders, customers…"><span class="sp"></span><span class="who" title="Signed in as owner">Owner</span></header><main><div id="view"></div></main></div></div>`;
+    $("#gs").onkeydown = e => { if (e.key !== "Enter") return; const q = e.target.value.trim(); if (!q) return; pf.q = q; of.q = ""; location.hash = "products"; if (route() === "products") show(); };
     $("#lo").onclick = () => logout();
     $("#mb").onclick = () => $("#side").classList.toggle("open");
     $$("#side a[data-r]").forEach(a => a.onclick = () => $("#side").classList.remove("open"));
@@ -90,30 +92,53 @@
 
   // ---------- dashboard ----------
   views.dashboard = v => {
-    const s = S.summary, today = isoDate(new Date());
+    const sm = S.summary, today = isoDate(new Date());
     const live = S.orders.filter(o => o.status !== "Cancelled" && o.paymentStatus === "paid");
-    const days = [...Array(14)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (13 - i)); return isoDate(d); });
-    const byDay = Object.fromEntries(days.map(d => [d, 0]));
-    live.forEach(o => { const d = dayOf(o.createdAt); if (d in byDay) byDay[d] += o.total; });
-    const max = Math.max(1, ...Object.values(byDay));
-    const top = {}; live.forEach(o => (o.items || []).forEach(l => { const t = top[l.name] = top[l.name] || { q: 0, a: 0 }; t.q += l.qty; t.a += l.price * l.qty; }));
-    const topList = Object.entries(top).sort((a, b) => b[1].a - a[1].a).slice(0, 6);
-    const low = S.products.filter(p => p.active !== false && p.stock !== null && p.stock !== undefined && p.stock <= (p.lowStockAt || S.settings.lowStock)).sort((a, b) => a.stock - b.stock).slice(0, 8);
-    const slotsToday = S.tickets.filter(t => t.date === today && t.status !== "Cancelled");
-    v.innerHTML = `<h2>Dashboard</h2>
+    const N = 30, days = [...Array(N)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (N - 1 - i)); return isoDate(d); });
+    const val = Object.fromEntries(days.map(d => [d, 0])), cnt = Object.fromEntries(days.map(d => [d, 0]));
+    live.forEach(o => { const d = dayOf(o.createdAt); if (d in val) { val[d] += o.total; cnt[d]++; } });
+    const periodSales = days.reduce((t, d) => t + val[d], 0), periodOrders = days.reduce((t, d) => t + cnt[d], 0);
+    const receivables = S.orders.filter(o => o.status !== "Cancelled" && o.paymentStatus !== "paid" && o.paymentStatus !== "refunded").reduce((t, o) => t + o.total, 0);
+    const tracked = S.products.filter(p => p.active !== false && p.stock !== null && p.stock !== undefined);
+    const lowAt = p => p.lowStockAt || S.settings.lowStock;
+    const low = tracked.filter(p => p.stock > 0 && p.stock <= lowAt(p)), out = tracked.filter(p => p.stock <= 0);
+    const cutoff = isoDate(new Date(Date.now() - 30 * 864e5)), sold = new Set();
+    S.orders.filter(o => o.status !== "Cancelled" && dayOf(o.createdAt) >= cutoff).forEach(o => (o.items || []).forEach(l => sold.add(l.productId)));
+    const dead = tracked.filter(p => p.stock > 0 && !sold.has(p.id));
+    const healthy = Math.max(0, tracked.length - low.length - out.length - dead.length);
+    const stockValue = tracked.reduce((t, p) => t + p.price * p.stock, 0), units = tracked.reduce((t, p) => t + p.stock, 0);
+    // donut (conic-gradient)
+    const parts = [[low.length, "#f59e0b"], [out.length, "#ef4444"], [dead.length, "#8b5cf6"], [healthy, "#10b981"]];
+    const tot = parts.reduce((t, p) => t + p[0], 0) || 1; let acc = 0;
+    const conic = parts.map(([n, c]) => { const from = acc / tot * 100; acc += n; return c + " " + from + "% " + acc / tot * 100 + "%"; }).join(",");
+    // line chart
+    const W = 600, H = 190, mx = Math.max(1, ...Object.values(val)), mc = Math.max(1, ...Object.values(cnt));
+    const x = i => 10 + i * (W - 20) / (N - 1);
+    const pts = k => days.map((d, i) => x(i) + "," + (H - 15 - (k === "v" ? val[d] / mx : cnt[d] / mc) * (H - 40))).join(" ");
+    const stockRows = (list, kind) => list.length ? list.slice(0, 5).map(p => `<div class="srow"><img class="thumb" src="${esc(p.imageHome)}" alt="" loading="lazy"><div class="grow"><div class="b">${esc(p.name)}</div><div class="small mut">${esc(p.category)} • Stock: ${p.stock}</div></div><div class="r"><div class="b">${inr(p.price)}</div>${pill(kind, kind === "Out of stock" ? "bad" : kind === "Dead" ? "pri" : "warn")}</div></div>`).join("") : `<p class="mut" style="padding:18px 0;text-align:center">✓ Nothing here</p>`;
+    const upcoming = S.tickets.filter(t => t.date >= today && !["Completed", "Cancelled"].includes(t.status)).sort((a, b) => (a.date + a.slot).localeCompare(b.date + b.slot)).slice(0, 5);
+    v.innerHTML = `<div class="bar"><h2 style="margin:0">Dashboard</h2><span class="sp"></span><a class="btn" href="#pos">🧾 New sale</a><a class="btn sec" href="#service">🛠️ Book service</a></div>
       <div class="grid g4">
-        <div class="card kpi"><div class="l">Sales today</div><div class="v">${inr(s.salesToday)}</div><div class="s">${s.ordersToday} orders today</div></div>
-        <div class="card kpi"><div class="l">This month</div><div class="v">${inr(s.salesMonth)}</div><div class="s">Total ${inr(s.revenue)}</div></div>
-        <div class="card kpi"><div class="l">Open orders</div><div class="v">${s.activeOrders}</div><div class="s">${s.pendingPayment} awaiting payment</div></div>
-        <div class="card kpi"><div class="l">Service jobs</div><div class="v">${s.activeTickets}</div><div class="s">${slotsToday.length} booked for today</div></div>
-        <div class="card kpi"><div class="l">Products</div><div class="v">${s.products}</div><div class="s">${s.lowStock} low • ${s.outOfStock} out of stock</div></div>
-        <div class="card kpi"><div class="l">Customers</div><div class="v">${s.customers}</div><div class="s">registered</div></div>
+        <div class="gk gk-green"><div class="l">TOTAL REVENUE</div><div class="v">${inr(sm.revenue)}</div><div class="s">Today ${inr(sm.salesToday)} • Month ${inr(sm.salesMonth)}</div></div>
+        <div class="gk gk-orange"><div class="l">RECEIVABLES</div><div class="v">${inr(receivables)}</div><div class="s">${sm.pendingPayment} awaiting payment • ${sm.activeOrders} open orders</div></div>
+        <div class="gk gk-purple"><div class="l">STOCK VALUE</div><div class="v">${inr(stockValue)}</div><div class="s">${units} units • ${sm.products} products</div></div>
+        <div class="gk gk-red"><div class="l">SERVICE JOBS</div><div class="v">${sm.activeTickets}</div><div class="s">${upcoming.length} upcoming bookings • ${sm.customers} customers</div></div>
       </div>
-      <div class="grid g2" style="margin-top:14px">
-        <div class="card"><h3>Sales — last 14 days</h3><div class="bars">${days.map(d => `<div title="${d}: ${inr(byDay[d])}"><i style="height:${Math.round(byDay[d] / max * 100)}%"></i>${d.slice(8)}</div>`).join("")}</div></div>
-        <div class="card"><h3>Top products</h3>${topList.length ? `<table>${topList.map(([n, t]) => `<tr><td>${esc(n)}</td><td class="r mut">${t.q} sold</td><td class="r b">${inr(t.a)}</td></tr>`).join("")}</table>` : `<p class="mut">No sales yet.</p>`}</div>
-        <div class="card"><h3>Low / out of stock</h3>${low.length ? `<table>${low.map(p => `<tr><td>${esc(p.name)}</td><td class="r">${pill(p.stock <= 0 ? "Out" : p.stock + " left", p.stock <= 0 ? "bad" : "warn")}</td></tr>`).join("")}</table>` : `<p class="mut">All stocked up 👍</p>`}</div>
-        <div class="card"><h3>Recent orders</h3>${S.orders.length ? `<table>${S.orders.slice(0, 6).map(o => `<tr><td>#${esc(o.id)}</td><td>${esc(o.customer.name)}</td><td>${pill(o.status, stKind(o.status))}</td><td class="r b">${inr(o.total)}</td></tr>`).join("")}</table>` : `<p class="mut">No orders yet.</p>`}</div>
+      <div class="grid g2" style="margin-top:16px">
+        <div class="card"><h3>Inventory health</h3><div class="muted-sub">Stock levels & product status</div>
+          <div class="donutrow"><div class="donut" style="background:conic-gradient(${conic})"><span>${tracked.length}<small>tracked</small></span></div>
+          <div class="legend"><div><i style="background:#f59e0b"></i>Low stock <b>${low.length}</b></div><div><i style="background:#ef4444"></i>Out of stock <b>${out.length}</b></div><div><i style="background:#8b5cf6"></i>Dead stock <b>${dead.length}</b></div><div><i style="background:#10b981"></i>Healthy <b>${healthy}</b></div></div></div>
+          <div class="grid" style="grid-template-columns:1fr 1fr 1fr;margin-top:10px"><div class="mini"><div class="small mut">Products</div><div class="b big">${sm.products}</div></div><div class="mini"><div class="small mut">Total stock</div><div class="b big">${units}</div></div><div class="mini"><div class="small mut">Stock value</div><div class="b big">${inr(stockValue)}</div></div></div>
+          <a class="more" href="#products">View inventory →</a></div>
+        <div class="card"><h3>Sales overview <span class="mut small">(last 30 days)</span></h3><div class="muted-sub"><span class="dot" style="background:#10b981"></span>Sales value &nbsp;<span class="dot" style="background:#3b82f6"></span>Orders</div>
+          <svg viewBox="0 0 ${W} ${H}" class="chart" preserveAspectRatio="none"><polygon points="10,${H - 15} ${pts("v")} ${W - 10},${H - 15}" fill="rgba(16,185,129,.15)"/><polyline points="${pts("v")}" fill="none" stroke="#10b981" stroke-width="2.5" vector-effect="non-scaling-stroke"/><polyline points="${pts("c")}" fill="none" stroke="#3b82f6" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+          <div class="grid" style="grid-template-columns:1fr 1fr;margin-top:10px"><div class="mini"><div class="small mut">Sales value</div><div class="b big">${inr(periodSales)}</div></div><div class="mini"><div class="small mut">Total orders</div><div class="b big">${periodOrders}</div></div></div>
+          <a class="more" href="#orders">View sales →</a></div>
+        <div class="card"><h3>⚠️ Low stock <span class="mut small">${low.length} items</span></h3>${stockRows(low.sort((a, b) => a.stock - b.stock), "Low")}<a class="more" href="#products">View all →</a></div>
+        <div class="card"><h3>⛔ Out of stock <span class="mut small">${out.length} items</span></h3>${stockRows(out, "Out of stock")}<a class="more" href="#products">View all →</a></div>
+        <div class="card"><h3>💤 Dead stock <span class="mut small">${dead.length} items • no sale in 30 days</span></h3>${stockRows(dead, "Dead")}<a class="more" href="#products">View all →</a></div>
+        <div class="card"><h3>🛠️ Upcoming service bookings</h3>${upcoming.length ? upcoming.map(t => `<div class="srow"><div class="grow"><div class="b">${esc(t.title)}</div><div class="small mut">${esc(t.customer.name)} • ${esc(t.customer.phone)}</div></div><div class="r small"><b>${esc(t.date)}</b><br>${esc(t.slot || "")}</div></div>`).join("") : '<p class="mut" style="padding:18px 0;text-align:center">No upcoming bookings</p>'}<a class="more" href="#service">Open service desk →</a></div>
+        <div class="card" style="grid-column:1/-1"><h3>🛒 Recent orders</h3>${S.orders.length ? `<div class="tw"><table><tr><th>Order</th><th>Customer</th><th>Source</th><th>Status</th><th class="r">Total</th></tr>${S.orders.slice(0, 6).map(o => `<tr><td class="b">#${esc(o.id)}</td><td>${esc(o.customer.name)}</td><td>${o.source === "pos" ? "Counter" : "Website"}</td><td>${pill(o.status, stKind(o.status))}</td><td class="r b">${inr(o.total)}</td></tr>`).join("")}</table></div>` : '<p class="mut">No orders yet.</p>'}<a class="more" href="#orders">View all orders →</a></div>
       </div>`;
   };
 
@@ -241,6 +266,7 @@
   // ---------- deals ----------
   views.deals = async v => {
     let d; try { d = await api("/deals"); } catch (e) { return toast(e.message, true); }
+    d.deals.forEach(x => { x.image = abs(x.image); });
     v.innerHTML = `<h2>Deals & Offers</h2><div class="bar"><span class="mut">These appear on the website's Deals page.</span><span class="sp"></span><button class="btn" id="nd">＋ Add deal</button></div>
       <div class="card tw"><table><tr><th></th><th>Deal</th><th>Type</th><th class="r">Deal price</th><th class="r">Old price</th><th>Status</th><th></th></tr>
       ${d.deals.map(x => `<tr><td><img class="thumb" src="${esc(x.image)}" alt="" loading="lazy"></td><td><div class="b">${esc(x.title)}</div><div class="small mut">${esc(x.badge)}</div></td><td>${esc(x.type)}</td><td class="r b">${inr(x.dealPrice)}</td><td class="r mut">${inr(x.oldPrice)}</td><td>${x.active === false ? pill("Hidden") : pill("Live", "ok")}</td>
