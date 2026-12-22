@@ -1,0 +1,369 @@
+/* HySpark Owner — business manager (ERP). Vanilla SPA talking to /api/admin/*. */
+(function () {
+  "use strict";
+  const TK = "hyspark_owner_token";
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const inr = n => "₹" + Math.round(Number(n) || 0).toLocaleString("en-IN");
+  const pad = n => String(n).padStart(2, "0");
+  const isoDate = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const fmtDT = s => { const d = new Date(s); return isNaN(d) ? "" : d.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }); };
+  const dayOf = s => isoDate(new Date(s));
+
+  let token = sessionStorage.getItem(TK) || "";
+  const S = { settings: null, products: [], categories: [], orders: [], tickets: [], customers: [], summary: null, meta: {} };
+  const pos = { cart: [], q: "", payMode: "Cash", discount: 0, name: "", phone: "", note: "" };
+
+  async function api(path, method = "GET", body) {
+    const res = await fetch("/api/admin" + path, {
+      method, headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    let d = {}; try { d = await res.json(); } catch (_) { }
+    if (res.status === 401 && token) { logout(true); throw new Error("Session expired — sign in again"); }
+    if (!res.ok) throw new Error(d.error || "Request failed");
+    return d;
+  }
+  let tt;
+  function toast(msg, err) { const t = $("#toast"); t.textContent = msg; t.className = "toast" + (err ? " err" : ""); t.hidden = false; clearTimeout(tt); tt = setTimeout(() => t.hidden = true, 3200); }
+  const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { toast(e.message, true); } };
+  function modal(html) { const m = $("#modal"); m.innerHTML = `<div class="modal">${html}</div>`; m.hidden = false; m.onclick = e => { if (e.target === m) closeModal(); }; return m; }
+  function closeModal() { const m = $("#modal"); m.hidden = true; m.innerHTML = ""; }
+  const pill = (t, k) => `<span class="pill ${k || ""}">${esc(t)}</span>`;
+  const stKind = s => ({ Delivered: "ok", Completed: "ok", Cancelled: "bad", "Awaiting Payment": "warn" }[s] || "pri");
+
+  // ---------- auth ----------
+  function logout(silent) { token = ""; sessionStorage.removeItem(TK); renderLogin(); if (!silent) toast("Signed out"); }
+  function renderLogin() {
+    $("#app").innerHTML = `<div class="login"><form class="box" id="lf"><h1>HySpark Owner</h1><p>Sign in to manage your store</p>
+      <label>Owner password</label><input type="password" id="lp" autocomplete="current-password" autofocus required>
+      <button class="btn" style="width:100%;margin-top:16px">Sign in</button></form></div>`;
+    $("#lf").onsubmit = async e => {
+      e.preventDefault();
+      try {
+        const res = await fetch("/api/admin/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: $("#lp").value }) });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.error || "Login failed");
+        token = d.token; sessionStorage.setItem(TK, token); boot();
+      } catch (err) { toast(err.message, true); }
+    };
+  }
+
+  // ---------- data ----------
+  async function loadAll() {
+    const [sum, prod, ord, tk, cu, st] = await Promise.all([api("/summary"), api("/products"), api("/orders"), api("/tickets"), api("/customers"), api("/settings")]);
+    S.summary = sum; S.products = prod.products; S.categories = prod.categories; S.orders = ord.orders; S.orderStatuses = ord.statuses;
+    S.tickets = tk.tickets; S.ticketStatuses = tk.statuses; S.services = tk.services; S.brands = tk.brands;
+    S.customers = cu.customers; S.settings = st.settings;
+  }
+  async function boot() {
+    if (!token) return renderLogin();
+    try { await loadAll(); } catch (e) { if (token) toast(e.message, true); return; }
+    renderShell();
+  }
+
+  // ---------- shell / routing ----------
+  const NAV = [["dashboard", "📊", "Dashboard"], ["pos", "🧾", "New Sale (POS)"], ["products", "📦", "Products & Stock"], ["orders", "🛒", "Orders & Sales"], ["service", "🛠️", "Service Desk"], ["customers", "👥", "Customers"], ["reports", "📈", "Reports"], ["settings", "⚙️", "Settings"]];
+  const route = () => (location.hash.replace("#", "") || "dashboard").split("?")[0];
+  function renderShell() {
+    $("#app").innerHTML = `<div class="shell"><aside class="side" id="side"><div class="brand">HySpark<small>Owner • Business Manager</small></div>
+      ${NAV.map(([k, i, l]) => `<a data-r="${k}" href="#${k}"><span>${i}</span>${l}</a>`).join("")}<div class="grow"></div>
+      <a href="/" target="_blank" rel="noopener"><span>🏬</span>View storefront</a><button class="out" id="lo">Sign out</button></aside>
+      <main><button class="btn ghost sm menu-btn" id="mb" style="margin-bottom:10px">☰ Menu</button><div id="view"></div></main></div>`;
+    $("#lo").onclick = () => logout();
+    $("#mb").onclick = () => $("#side").classList.toggle("open");
+    $$("#side a[data-r]").forEach(a => a.onclick = () => $("#side").classList.remove("open"));
+    show();
+  }
+  const views = {};
+  function show() {
+    if (!S.settings) return;
+    const r = route();
+    $$("#side a[data-r]").forEach(a => a.classList.toggle("on", a.dataset.r === r));
+    const v = $("#view"); if (!v) return;
+    (views[r] || views.dashboard)(v);
+    window.scrollTo(0, 0);
+  }
+  window.addEventListener("hashchange", show);
+  async function refresh() { await loadAll(); show(); }
+
+  // ---------- dashboard ----------
+  views.dashboard = v => {
+    const s = S.summary, today = isoDate(new Date());
+    const live = S.orders.filter(o => o.status !== "Cancelled" && o.paymentStatus === "paid");
+    const days = [...Array(14)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (13 - i)); return isoDate(d); });
+    const byDay = Object.fromEntries(days.map(d => [d, 0]));
+    live.forEach(o => { const d = dayOf(o.createdAt); if (d in byDay) byDay[d] += o.total; });
+    const max = Math.max(1, ...Object.values(byDay));
+    const top = {}; live.forEach(o => (o.items || []).forEach(l => { const t = top[l.name] = top[l.name] || { q: 0, a: 0 }; t.q += l.qty; t.a += l.price * l.qty; }));
+    const topList = Object.entries(top).sort((a, b) => b[1].a - a[1].a).slice(0, 6);
+    const low = S.products.filter(p => p.active !== false && p.stock !== null && p.stock !== undefined && p.stock <= (p.lowStockAt || S.settings.lowStock)).sort((a, b) => a.stock - b.stock).slice(0, 8);
+    const slotsToday = S.tickets.filter(t => t.date === today && t.status !== "Cancelled");
+    v.innerHTML = `<h2>Dashboard</h2>
+      <div class="grid g4">
+        <div class="card kpi"><div class="l">Sales today</div><div class="v">${inr(s.salesToday)}</div><div class="s">${s.ordersToday} orders today</div></div>
+        <div class="card kpi"><div class="l">This month</div><div class="v">${inr(s.salesMonth)}</div><div class="s">Total ${inr(s.revenue)}</div></div>
+        <div class="card kpi"><div class="l">Open orders</div><div class="v">${s.activeOrders}</div><div class="s">${s.pendingPayment} awaiting payment</div></div>
+        <div class="card kpi"><div class="l">Service jobs</div><div class="v">${s.activeTickets}</div><div class="s">${slotsToday.length} booked for today</div></div>
+        <div class="card kpi"><div class="l">Products</div><div class="v">${s.products}</div><div class="s">${s.lowStock} low • ${s.outOfStock} out of stock</div></div>
+        <div class="card kpi"><div class="l">Customers</div><div class="v">${s.customers}</div><div class="s">registered</div></div>
+      </div>
+      <div class="grid g2" style="margin-top:14px">
+        <div class="card"><h3>Sales — last 14 days</h3><div class="bars">${days.map(d => `<div title="${d}: ${inr(byDay[d])}"><i style="height:${Math.round(byDay[d] / max * 100)}%"></i>${d.slice(8)}</div>`).join("")}</div></div>
+        <div class="card"><h3>Top products</h3>${topList.length ? `<table>${topList.map(([n, t]) => `<tr><td>${esc(n)}</td><td class="r mut">${t.q} sold</td><td class="r b">${inr(t.a)}</td></tr>`).join("")}</table>` : `<p class="mut">No sales yet.</p>`}</div>
+        <div class="card"><h3>Low / out of stock</h3>${low.length ? `<table>${low.map(p => `<tr><td>${esc(p.name)}</td><td class="r">${pill(p.stock <= 0 ? "Out" : p.stock + " left", p.stock <= 0 ? "bad" : "warn")}</td></tr>`).join("")}</table>` : `<p class="mut">All stocked up 👍</p>`}</div>
+        <div class="card"><h3>Recent orders</h3>${S.orders.length ? `<table>${S.orders.slice(0, 6).map(o => `<tr><td>#${esc(o.id)}</td><td>${esc(o.customer.name)}</td><td>${pill(o.status, stKind(o.status))}</td><td class="r b">${inr(o.total)}</td></tr>`).join("")}</table>` : `<p class="mut">No orders yet.</p>`}</div>
+      </div>`;
+  };
+
+  // ---------- POS ----------
+  views.pos = v => {
+    const q = pos.q.toLowerCase();
+    const plist = S.products.filter(p => p.active !== false && (!q || (p.name + " " + p.brand + " " + p.category).toLowerCase().includes(q))).slice(0, 60);
+    const sub = pos.cart.reduce((s, l) => s + l.price * l.qty, 0);
+    const disc = Math.max(0, Math.min(sub, Number(pos.discount) || 0));
+    v.innerHTML = `<h2>New Sale (Counter billing)</h2><div class="pos">
+      <div class="card"><div class="bar"><input id="pq" placeholder="Search product / brand…" value="${esc(pos.q)}" style="flex:1"></div>
+        <div class="plist">${plist.map(p => { const out = p.stock !== null && p.stock !== undefined && p.stock <= 0; return `<button class="pc ${out ? "out" : ""}" data-add="${esc(p.id)}"><img src="${esc(p.imageHome)}" alt="" loading="lazy"><div class="n">${esc(p.name)}</div><div class="small mut">${inr(p.price)} • ${p.stock === null || p.stock === undefined ? "∞" : p.stock + " in stock"}</div></button>`; }).join("") || `<p class="mut">No products found.</p>`}</div></div>
+      <div class="card"><h3>Bill</h3>
+        ${pos.cart.length ? `<table>${pos.cart.map((l, i) => `<tr><td>${esc(l.name)}</td><td style="width:70px"><input type="number" min="1" value="${l.qty}" data-q="${i}"></td><td style="width:100px"><input type="number" min="0" value="${l.price}" data-p="${i}"></td><td><button class="btn bad sm" data-rm="${i}">✕</button></td></tr>`).join("")}</table>` : `<p class="mut">Tap a product to add it.</p>`}
+        <div class="row2"><div><label>Customer phone</label><input id="pph" value="${esc(pos.phone)}" inputmode="numeric" maxlength="10" placeholder="optional"></div><div><label>Customer name</label><input id="pnm" value="${esc(pos.name)}" placeholder="Walk-in customer"></div></div>
+        <div class="row2"><div><label>Discount (₹)</label><input id="pdi" type="number" min="0" value="${pos.discount || ""}"></div><div><label>Payment</label><select id="ppm">${["Cash", "UPI", "Card"].map(m => `<option ${pos.payMode === m ? "selected" : ""}>${m}</option>`).join("")}</select></div></div>
+        <label>Note</label><input id="pno" value="${esc(pos.note)}" maxlength="200">
+        <div style="display:flex;justify-content:space-between;margin:14px 0 4px"><span class="mut">Subtotal</span><span>${inr(sub)}</span></div>
+        <div style="display:flex;justify-content:space-between;font-size:20px;font-weight:800"><span>Total</span><span>${inr(sub - disc)}</span></div>
+        <button class="btn" id="pdone" style="width:100%;margin-top:12px" ${pos.cart.length ? "" : "disabled"}>Complete sale</button></div></div>`;
+    $("#pq").oninput = e => { pos.q = e.target.value; const pos2 = e.target.selectionStart; views.pos(v); const i = $("#pq"); i.focus(); i.setSelectionRange(pos2, pos2); };
+    const keep = () => { pos.phone = $("#pph").value.replace(/\D/g, ""); pos.name = $("#pnm").value; pos.discount = $("#pdi").value; pos.payMode = $("#ppm").value; pos.note = $("#pno").value; };
+    $$("[data-add]").forEach(b => b.onclick = () => {
+      keep(); const p = S.products.find(x => x.id === b.dataset.add);
+      if (p.stock !== null && p.stock !== undefined && p.stock <= 0) return toast("Out of stock", true);
+      const ex = pos.cart.find(l => l.productId === p.id);
+      if (ex) ex.qty++; else pos.cart.push({ productId: p.id, name: p.name, price: p.price, qty: 1 });
+      views.pos(v);
+    });
+    $$("[data-q]").forEach(i => i.onchange = () => { keep(); pos.cart[+i.dataset.q].qty = Math.max(1, parseInt(i.value, 10) || 1); views.pos(v); });
+    $$("[data-p]").forEach(i => i.onchange = () => { keep(); pos.cart[+i.dataset.p].price = Math.max(0, Number(i.value) || 0); views.pos(v); });
+    $$("[data-rm]").forEach(b => b.onclick = () => { keep(); pos.cart.splice(+b.dataset.rm, 1); views.pos(v); });
+    $("#pph").onchange = guard(async () => { keep(); if (pos.phone.length === 10) { const d = await api("/lookup?phone=" + pos.phone); if (d.customer && !pos.name) { pos.name = d.customer.name; $("#pnm").value = pos.name; toast("Customer found: " + d.customer.name); } } });
+    $("#pdone").onclick = guard(async () => {
+      keep();
+      const d = await api("/sales", "POST", { items: pos.cart.map(l => ({ productId: l.productId, qty: l.qty, unitPrice: l.price })), customerName: pos.name, phone: pos.phone, payMode: pos.payMode, discount: pos.discount, note: pos.note });
+      Object.assign(pos, { cart: [], discount: 0, name: "", phone: "", note: "" });
+      toast("Sale recorded ✔"); await refresh(); invoice(d.order);
+    });
+  };
+
+  // ---------- invoice ----------
+  function invoice(o) {
+    const st = S.settings, rate = Number(st.gstRate) || 0;
+    const taxable = rate ? o.total / (1 + rate / 100) : o.total, gst = o.total - taxable;
+    modal(`<div id="inv"><h3 style="margin:0">${esc(st.storeName)}</h3><div class="small mut">${esc(st.address)}${st.phone ? " • " + esc(st.phone) : ""}${st.gstin ? "<br>GSTIN: " + esc(st.gstin) : ""}</div><hr>
+      <div class="small"><b>Invoice #${esc(o.id)}</b> • ${esc(fmtDT(o.createdAt))}<br>Customer: ${esc(o.customer.name)} ${esc(o.customer.phone || "")}<br>Payment: ${esc(o.payMode || o.paymentMethod)} • ${esc(o.paymentStatus)}</div>
+      <table style="margin-top:10px"><tr><th>Item</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr>
+      ${(o.items || []).map(l => `<tr><td>${esc(l.name)}<div class="small mut">${esc(l.variant || "")}</div></td><td class="r">${l.qty}</td><td class="r">${inr(l.price)}</td><td class="r">${inr(l.price * l.qty)}</td></tr>`).join("")}</table>
+      <div class="r" style="margin-top:10px">${o.discount ? `<div>Discount: −${inr(o.discount)}</div>` : ""}${(o.bankOffer || o.exchangeCredit) ? `<div>Offers/exchange: −${inr((o.bankOffer || 0) + (o.exchangeCredit || 0))}</div>` : ""}${rate ? `<div class="small mut">Taxable ${inr(taxable)} + GST ${rate}% ${inr(gst)} (incl.)</div>` : ""}<div style="font-size:20px;font-weight:800">Total ${inr(o.total)}</div></div>
+      <p class="small mut" style="text-align:center">Thank you for shopping at ${esc(st.storeName)}!</p></div>
+      <div class="bar noprint" style="margin:14px 0 0"><button class="btn" id="ip">🖨️ Print</button><button class="btn ghost" id="ic">Close</button></div>`);
+    $("#ip").onclick = () => window.print(); $("#ic").onclick = closeModal;
+  }
+
+  // ---------- products ----------
+  const pf = { q: "", cat: "", st: "" };
+  views.products = v => {
+    const low = S.settings.lowStock;
+    let list = S.products.filter(p => (!pf.cat || p.category === pf.cat) && (!pf.q || (p.name + " " + p.brand).toLowerCase().includes(pf.q.toLowerCase())));
+    if (pf.st === "low") list = list.filter(p => p.stock !== null && p.stock !== undefined && p.stock > 0 && p.stock <= (p.lowStockAt || low));
+    if (pf.st === "out") list = list.filter(p => p.stock !== null && p.stock !== undefined && p.stock <= 0);
+    if (pf.st === "hidden") list = list.filter(p => p.active === false);
+    v.innerHTML = `<h2>Products & Stock</h2><div class="bar"><input id="fq" placeholder="Search…" value="${esc(pf.q)}">
+      <select id="fc"><option value="">All categories</option>${S.categories.map(c => `<option ${pf.cat === c ? "selected" : ""}>${c}</option>`).join("")}</select>
+      <select id="fs">${[["", "All stock"], ["low", "Low stock"], ["out", "Out of stock"], ["hidden", "Hidden"]].map(([k, l]) => `<option value="${k}" ${pf.st === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <span class="sp"></span><button class="btn" id="np">＋ Add product</button></div>
+      <div class="card tw"><table><tr><th></th><th>Product</th><th>Category</th><th class="r">Price</th><th class="r">Stock</th><th>Status</th><th></th></tr>
+      ${list.map(p => { const unl = p.stock === null || p.stock === undefined; return `<tr><td><img class="thumb" src="${esc(p.imageHome)}" alt="" loading="lazy"></td><td><div class="b">${esc(p.name)}</div><div class="small mut">${esc(p.brand)}</div></td><td>${esc(p.category)}</td>
+        <td class="r" style="width:110px"><input type="number" min="1" value="${p.price}" data-price="${esc(p.id)}" ${p.storages && p.storages.length > 1 ? "disabled title='Edit variants in the full editor'" : ""}></td>
+        <td class="r" style="width:100px"><input type="number" min="0" value="${unl ? "" : p.stock}" placeholder="∞" data-stock="${esc(p.id)}"></td>
+        <td>${p.active === false ? pill("Hidden") : unl ? pill("Untracked") : p.stock <= 0 ? pill("Out of stock", "bad") : p.stock <= (p.lowStockAt || low) ? pill("Low", "warn") : pill("In stock", "ok")}</td>
+        <td class="r" style="white-space:nowrap"><button class="btn sec sm" data-edit="${esc(p.id)}">Edit</button> <button class="btn bad sm" data-del="${esc(p.id)}">Delete</button></td></tr>`; }).join("") || `<tr><td colspan="7" class="mut">No products match.</td></tr>`}</table></div>
+      <p class="small mut">Tip: change price or stock directly in the table — it saves when you leave the box.</p>`;
+    $("#fq").oninput = e => { pf.q = e.target.value; const p2 = e.target.selectionStart; views.products(v); const i = $("#fq"); i.focus(); i.setSelectionRange(p2, p2); };
+    $("#fc").onchange = e => { pf.cat = e.target.value; views.products(v); };
+    $("#fs").onchange = e => { pf.st = e.target.value; views.products(v); };
+    $("#np").onclick = () => productForm();
+    $$("[data-edit]").forEach(b => b.onclick = () => productForm(S.products.find(p => p.id === b.dataset.edit)));
+    $$("[data-del]").forEach(b => b.onclick = guard(async () => { const p = S.products.find(x => x.id === b.dataset.del); if (!confirm(`Delete "${p.name}"? This cannot be undone (past orders keep their record). Tip: use Edit → untick "Show on website" to just hide it.`)) return; await api("/products/" + p.id, "DELETE"); toast("Deleted"); await refresh(); }));
+    $$("[data-price]").forEach(i => i.onchange = guard(async () => { await api("/products/" + i.dataset.price, "PUT", { price: i.value }); toast("Price saved"); await loadAll(); }));
+    $$("[data-stock]").forEach(i => i.onchange = guard(async () => { await api("/products/" + i.dataset.stock, "PUT", { stock: i.value === "" ? null : i.value }); toast("Stock saved"); await loadAll(); show(); }));
+  };
+  function productForm(p) {
+    const e = p || {}, isNew = !p;
+    let imgData = null;
+    const fin = (e.finishes || []).map(f => f.label).join(", ");
+    const sto = (e.storages || []).filter(s => s.size !== "Standard" || e.storages.length > 1).map(s => `${s.size}=${s.price}`).join(", ");
+    modal(`<h3>${isNew ? "Add product" : "Edit product"}</h3>
+      <div class="row2"><div><label>Name</label><input id="f_name" value="${esc(e.name)}" maxlength="80"></div><div><label>Brand</label><input id="f_brand" value="${esc(e.brand)}" maxlength="40"></div></div>
+      <div class="row3"><div><label>Category</label><select id="f_cat">${S.categories.map(c => `<option ${e.category === c ? "selected" : ""}>${c}</option>`).join("")}</select></div>
+        <div><label>Price (₹)</label><input id="f_price" type="number" min="1" value="${e.price || ""}"></div><div><label>Stock (blank = untracked)</label><input id="f_stock" type="number" min="0" value="${e.stock === null || e.stock === undefined ? (isNew ? 10 : "") : e.stock}"></div></div>
+      <label>Short description</label><input id="f_sub" value="${esc(e.subtitle)}" maxlength="100">
+      <div class="row2"><div><label>Variants (e.g. 128GB=15999, 256GB=17999)</label><input id="f_sto" value="${esc(sto)}"></div><div><label>Colours (comma separated)</label><input id="f_fin" value="${esc(fin)}"></div></div>
+      <div class="row3"><div><label>Badge</label><input id="f_badge" value="${esc(e.badge || "New")}" maxlength="24"></div><div><label>Low-stock alert at</label><input id="f_low" type="number" min="0" value="${e.lowStockAt || ""}" placeholder="${S.settings.lowStock}"></div><div><label>Rating text</label><input id="f_rate" value="${esc(e.rating || "New")}" maxlength="20"></div></div>
+      <label>Product image (PNG/JPG/WebP)</label><div style="display:flex;gap:12px;align-items:center"><img id="f_prev" class="thumb" style="width:70px;height:70px" src="${esc(e.imageHome || "")}" ${e.imageHome ? "" : "hidden"} alt=""><input type="file" id="f_img" accept="image/png,image/jpeg,image/webp"></div>
+      <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:12px"><label style="margin:0"><input type="checkbox" id="f_act" style="width:auto" ${e.active !== false ? "checked" : ""}> Show on website</label><label style="margin:0"><input type="checkbox" id="f_5g" style="width:auto" ${e.is5g ? "checked" : ""}> 5G (mobiles)</label><label style="margin:0"><input type="checkbox" id="f_tr" style="width:auto" ${e.trending ? "checked" : ""}> Trending</label></div>
+      <div class="bar" style="margin:18px 0 0"><button class="btn" id="f_save">Save</button><button class="btn ghost" id="f_cancel">Cancel</button></div>`);
+    $("#f_cancel").onclick = closeModal;
+    $("#f_img").onchange = guard(async ev => { const f = ev.target.files[0]; if (!f) return; imgData = await compress(f); $("#f_prev").src = imgData; $("#f_prev").hidden = false; });
+    $("#f_save").onclick = guard(async () => {
+      const storages = $("#f_sto").value.split(",").map(x => x.trim()).filter(Boolean).map(x => { const [size, pr] = x.split("="); return { size: (size || "").trim(), price: Number(pr) }; });
+      if (storages.some(s => !s.size || !(s.price > 0))) throw new Error("Variants must look like 128GB=15999");
+      const finishes = $("#f_fin").value.split(",").map(x => x.trim()).filter(Boolean).map((l, i) => ({ label: l, fullName: l, color: ["#1a1b23", "#c9cbd6", "#4f46e5", "#0f9d58", "#e69500", "#d93025"][i % 6] }));
+      const body = { name: $("#f_name").value, brand: $("#f_brand").value, category: $("#f_cat").value, price: $("#f_price").value, stock: $("#f_stock").value === "" ? null : $("#f_stock").value,
+        subtitle: $("#f_sub").value, badge: $("#f_badge").value, lowStockAt: $("#f_low").value, rating: $("#f_rate").value, active: $("#f_act").checked, is5g: $("#f_5g").checked, trending: $("#f_tr").checked };
+      if (storages.length) body.storages = storages; else body.storages = [];
+      if (finishes.length) body.finishes = finishes; else body.finishes = [];
+      if (isNew && !imgData) body.image = "/assets/placeholder.svg";
+      let saved;
+      if (isNew) saved = (await api("/products", "POST", body)).product; else saved = (await api("/products/" + e.id, "PUT", body)).product;
+      if (imgData) await api(`/products/${saved.id}/image`, "POST", { dataUrl: imgData });
+      closeModal(); toast("Saved ✔"); await refresh();
+    });
+  }
+  async function compress(file) {
+    const url = URL.createObjectURL(file);
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error("Could not read that image")); i.src = url; });
+    let w = img.width, h = img.height; const max = 700; if (Math.max(w, h) > max) { const k = max / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); }
+    const c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d").drawImage(img, 0, 0, w, h); URL.revokeObjectURL(url);
+    for (const q of [0.85, 0.7, 0.55, 0.4]) { const d = c.toDataURL("image/webp", q); if (d.length < 600000) return d; }
+    throw new Error("Image too large — try a smaller picture");
+  }
+
+  // ---------- orders ----------
+  const of = { q: "", st: "", src: "" };
+  views.orders = v => {
+    const q = of.q.toLowerCase();
+    const list = S.orders.filter(o => (!of.st || o.status === of.st) && (!of.src || (o.source || "online") === of.src) && (!q || (o.id + o.customer.name + (o.customer.phone || "")).toLowerCase().includes(q)));
+    v.innerHTML = `<h2>Orders & Sales</h2><div class="bar"><input id="oq" placeholder="Search id / name / phone" value="${esc(of.q)}">
+      <select id="os"><option value="">All statuses</option>${S.orderStatuses.map(s => `<option ${of.st === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+      <select id="osr">${[["", "All sources"], ["online", "Website"], ["pos", "Counter (POS)"]].map(([k, l]) => `<option value="${k}" ${of.src === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <span class="sp"></span><button class="btn ghost" id="oc">⬇ Export CSV</button></div>
+      <div class="card tw"><table><tr><th>Order</th><th>Date</th><th>Customer</th><th>Items</th><th class="r">Total</th><th>Payment</th><th>Status</th><th></th></tr>
+      ${list.map(o => `<tr><td class="b">#${esc(o.id)}<div class="small mut">${o.source === "pos" ? "Counter" : "Website"}</div></td><td class="small">${esc(fmtDT(o.createdAt))}</td><td>${esc(o.customer.name)}<div class="small mut">${esc(o.customer.phone || "")}</div></td>
+        <td class="small">${(o.items || []).map(l => esc(l.name) + " ×" + l.qty).join("<br>")}</td><td class="r b">${inr(o.total)}</td>
+        <td>${pill(o.paymentStatus, o.paymentStatus === "paid" ? "ok" : "warn")}</td>
+        <td><select data-os="${esc(o.id)}">${S.orderStatuses.map(s => `<option ${o.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></td>
+        <td style="white-space:nowrap"><button class="btn sec sm" data-inv="${esc(o.id)}">Invoice</button>${o.paymentStatus !== "paid" && o.status !== "Cancelled" ? ` <button class="btn sm" data-paid="${esc(o.id)}">Mark paid</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="8" class="mut">No orders.</td></tr>`}</table></div>`;
+    $("#oq").oninput = e => { of.q = e.target.value; const p2 = e.target.selectionStart; views.orders(v); const i = $("#oq"); i.focus(); i.setSelectionRange(p2, p2); };
+    $("#os").onchange = e => { of.st = e.target.value; views.orders(v); };
+    $("#osr").onchange = e => { of.src = e.target.value; views.orders(v); };
+    $("#oc").onclick = () => csv("orders.csv", [["Order", "Date", "Source", "Customer", "Phone", "Items", "Total", "Payment", "Status"], ...list.map(o => [o.id, dayOf(o.createdAt), o.source || "online", o.customer.name, o.customer.phone, (o.items || []).map(l => l.name + " x" + l.qty).join("; "), o.total, o.paymentStatus, o.status])]);
+    $$("[data-os]").forEach(s => s.onchange = guard(async () => { await api("/orders/" + s.dataset.os, "PATCH", { status: s.value }); toast("Status updated"); await refresh(); }));
+    $$("[data-paid]").forEach(b => b.onclick = guard(async () => { await api("/orders/" + b.dataset.paid, "PATCH", { paymentStatus: "paid" }); toast("Marked paid"); await refresh(); }));
+    $$("[data-inv]").forEach(b => b.onclick = () => invoice(S.orders.find(o => o.id === b.dataset.inv)));
+  };
+  function csv(name, rows) {
+    const t = rows.map(r => r.map(c => { let s = String(c ?? ""); if (/^[=+\-@]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; }).join(",")).join("\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + t], { type: "text/csv" })); a.download = name; a.click();
+  }
+
+  // ---------- service desk ----------
+  const sd = { date: isoDate(new Date()), slot: "", board: null };
+  views.service = async v => {
+    try { sd.board = await api("/slots?date=" + sd.date); } catch (e) { return toast(e.message, true); }
+    const b = sd.board, day = S.tickets.filter(t => t.date === sd.date && t.status !== "Cancelled");
+    const open = S.tickets.filter(t => !["Completed", "Cancelled"].includes(t.status));
+    v.innerHTML = `<h2>Service Desk — book a service slot</h2>
+      <div class="grid g2"><div class="card"><h3>1. Pick date & time</h3><label>Date</label><input type="date" id="sdd" value="${esc(sd.date)}" min="${isoDate(new Date())}">
+        <label>Time slot</label><div class="slots">${b.slots.map(s => { const full = s.booked >= b.capacity; return `<button type="button" class="slot ${full ? "full" : ""} ${sd.slot === s.slot ? "on" : ""}" data-slot="${esc(s.slot)}" ${full ? "disabled" : ""}><div class="t">${esc(s.slot)}</div><div class="small mut">${s.booked}/${b.capacity} booked ${full ? "• FULL" : ""}</div><div class="meter"><i style="width:${Math.min(100, s.booked / b.capacity * 100)}%;${full ? "background:var(--bad)" : ""}"></i></div></button>`; }).join("")}</div></div>
+        <div class="card"><h3>2. Customer & device</h3><form id="sdf">
+          <div class="row2"><div><label>Customer name</label><input id="s_n" required maxlength="80"></div><div><label>Phone</label><input id="s_p" required inputmode="numeric" maxlength="10" placeholder="10 digits"></div></div>
+          <div class="row2"><div><label>Brand</label><select id="s_b">${S.brands.map(x => `<option>${esc(x)}</option>`).join("")}</select></div><div><label>Model</label><input id="s_m" maxlength="60" placeholder="e.g. Galaxy A34"></div></div>
+          <div class="row2"><div><label>Service</label><select id="s_s">${S.services.map(x => `<option value="${esc(x.id)}" data-price="${x.basePrice}">${esc(x.name)}</option>`).join("")}</select></div><div><label>Price (₹, optional override)</label><input id="s_pr" type="number" min="0" placeholder="auto"></div></div>
+          <label>Notes</label><input id="s_no" maxlength="300" placeholder="Problem details, accessories left…">
+          <button class="btn" style="margin-top:14px;width:100%">Book slot</button></form></div></div>
+      <div class="card" style="margin-top:14px"><h3>Bookings on ${esc(sd.date)} (${day.length})</h3>${tickTable(day)}</div>
+      <div class="card" style="margin-top:14px"><h3>All open service jobs (${open.length})</h3>${tickTable(open)}</div>`;
+    $("#sdd").onchange = e => { sd.date = e.target.value || sd.date; sd.slot = ""; views.service(v); };
+    $$("[data-slot]").forEach(b2 => b2.onclick = () => { sd.slot = b2.dataset.slot; $$("[data-slot]").forEach(x => x.classList.toggle("on", x === b2)); });
+    $("#sdf").onsubmit = guard(async e => {
+      e.preventDefault(); if (!sd.slot) throw new Error("Pick a time slot first");
+      await api("/tickets", "POST", { date: sd.date, slot: sd.slot, customerName: $("#s_n").value, phone: $("#s_p").value, brand: $("#s_b").value, model: $("#s_m").value, serviceId: $("#s_s").value, price: $("#s_pr").value, notes: $("#s_no").value });
+      sd.slot = ""; toast("Slot booked ✔"); await loadAll(); views.service(v);
+    });
+    $$("[data-ts]").forEach(s => s.onchange = guard(async () => { await api("/tickets/" + s.dataset.ts, "PATCH", { status: s.value }); toast("Status updated"); await loadAll(); views.service(v); }));
+  };
+  function tickTable(list) {
+    if (!list.length) return `<p class="mut">Nothing here.</p>`;
+    return `<div class="tw"><table><tr><th>Job</th><th>Customer</th><th>Slot</th><th class="r">Price</th><th>Status</th></tr>${list.map(t => `<tr><td class="b">${esc(t.title)}<div class="small mut">#${esc(t.id)} • ${t.source === "walkin" ? "Service desk" : "Website"}</div></td><td>${esc(t.customer.name)}<div class="small mut">${esc(t.customer.phone)}</div></td><td class="small">${esc(t.date || "—")}<br>${esc(t.slot || "")}</td><td class="r">${inr(t.price)}</td>
+      <td><select data-ts="${esc(t.id)}">${S.ticketStatuses.map(s => `<option ${t.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></td></tr>`).join("")}</table></div>`;
+  }
+
+  // ---------- customers ----------
+  views.customers = v => {
+    v.innerHTML = `<h2>Customers</h2><div class="bar"><input id="cq" placeholder="Search name / phone"><span class="sp"></span><button class="btn ghost" id="cc">⬇ Export CSV</button></div><div class="card tw" id="ct"></div>`;
+    const draw = () => {
+      const q = $("#cq").value.toLowerCase();
+      const list = S.customers.filter(c => !q || (c.name + c.phone + (c.email || "")).toLowerCase().includes(q));
+      $("#ct").innerHTML = `<table><tr><th>Name</th><th>Phone</th><th>Joined</th><th class="r">Orders</th><th class="r">Spent</th><th></th></tr>${list.map(c => `<tr><td class="b">${esc(c.name)}<div class="small mut">${esc(c.email || "")}</div></td><td>${esc(c.phone)}</td><td class="small">${esc(dayOf(c.createdAt))}</td><td class="r">${c.orders}</td><td class="r b">${inr(c.spent)}</td><td class="r"><button class="btn sec sm" data-rs="${esc(c.id)}">Reset password</button></td></tr>`).join("") || `<tr><td colspan="6" class="mut">No customers.</td></tr>`}</table>`;
+      $$("[data-rs]").forEach(b => b.onclick = guard(async () => {
+        const c = S.customers.find(x => x.id === b.dataset.rs);
+        if (!confirm(`Reset password for ${c.name}? They will be signed out and must set a new password.`)) return;
+        const d = await api(`/customers/${c.id}/reset-password`, "POST");
+        modal(`<h3>Temporary password</h3><p>Tell <b>${esc(c.name)}</b> (${esc(c.phone)}) this temporary password. They must change it at next login.</p><p><span class="code">${esc(d.tempPassword)}</span></p><button class="btn" id="rc">Done</button>`);
+        $("#rc").onclick = closeModal;
+      }));
+    };
+    $("#cq").oninput = draw; draw();
+    $("#cc").onclick = () => csv("customers.csv", [["Name", "Phone", "Email", "Joined", "Orders", "Spent"], ...S.customers.map(c => [c.name, c.phone, c.email, dayOf(c.createdAt), c.orders, c.spent])]);
+  };
+
+  // ---------- reports ----------
+  const rp = { from: isoDate(new Date(Date.now() - 29 * 864e5)), to: isoDate(new Date()) };
+  views.reports = v => {
+    v.innerHTML = `<h2>Reports</h2><div class="bar"><label style="margin:0">From</label><input type="date" id="rf" value="${rp.from}"><label style="margin:0">To</label><input type="date" id="rt" value="${rp.to}"></div><div id="rb"></div>`;
+    const draw = () => {
+      const list = S.orders.filter(o => o.status !== "Cancelled" && o.paymentStatus === "paid" && dayOf(o.createdAt) >= rp.from && dayOf(o.createdAt) <= rp.to);
+      const total = list.reduce((s, o) => s + o.total, 0), disc = list.reduce((s, o) => s + (o.discount || 0), 0);
+      const grp = (keyFn, valFn) => { const m = {}; list.forEach(o => (o.items || []).forEach(l => { const k = keyFn(o, l); const t = m[k] = m[k] || { q: 0, a: 0 }; t.q += l.qty; t.a += valFn(l); })); return Object.entries(m).sort((a, b) => b[1].a - a[1].a); };
+      const byCat = grp((o, l) => (S.products.find(p => p.id === l.productId) || {}).category || "Other", l => l.price * l.qty);
+      const byProd = grp((o, l) => l.name, l => l.price * l.qty);
+      const pay = {}; list.forEach(o => { const k = o.payMode || (o.paymentMethod === "online" ? "Online" : "Pay at store"); pay[k] = (pay[k] || 0) + o.total; });
+      const byDay = {}; list.forEach(o => { const d = dayOf(o.createdAt); byDay[d] = (byDay[d] || 0) + o.total; });
+      const t2 = rows => rows.length ? `<table>${rows.map(([k, t]) => `<tr><td>${esc(k)}</td><td class="r mut">${t.q} pcs</td><td class="r b">${inr(t.a)}</td></tr>`).join("")}</table>` : `<p class="mut">No data.</p>`;
+      $("#rb").innerHTML = `<div class="grid g4"><div class="card kpi"><div class="l">Revenue</div><div class="v">${inr(total)}</div></div><div class="card kpi"><div class="l">Orders</div><div class="v">${list.length}</div></div><div class="card kpi"><div class="l">Avg. bill</div><div class="v">${inr(list.length ? total / list.length : 0)}</div></div><div class="card kpi"><div class="l">Discounts given</div><div class="v">${inr(disc)}</div></div></div>
+        <div class="grid g2" style="margin-top:14px"><div class="card"><h3>By category</h3>${t2(byCat)}</div><div class="card"><h3>By product</h3>${t2(byProd.slice(0, 15))}</div>
+        <div class="card"><h3>By payment mode</h3><table>${Object.entries(pay).map(([k, a]) => `<tr><td>${esc(k)}</td><td class="r b">${inr(a)}</td></tr>`).join("") || "<tr><td class='mut'>No data</td></tr>"}</table></div>
+        <div class="card"><h3>By day</h3><table>${Object.entries(byDay).sort().reverse().map(([k, a]) => `<tr><td>${esc(k)}</td><td class="r b">${inr(a)}</td></tr>`).join("") || "<tr><td class='mut'>No data</td></tr>"}</table></div></div>
+        <div class="bar" style="margin-top:14px"><button class="btn ghost" id="re">⬇ Export sales CSV</button></div>`;
+      $("#re").onclick = () => csv("sales.csv", [["Order", "Date", "Customer", "Item", "Qty", "Rate", "Amount", "Mode"], ...list.flatMap(o => (o.items || []).map(l => [o.id, dayOf(o.createdAt), o.customer.name, l.name, l.qty, l.price, l.price * l.qty, o.payMode || o.paymentMethod]))]);
+    };
+    $("#rf").onchange = e => { rp.from = e.target.value; draw(); }; $("#rt").onchange = e => { rp.to = e.target.value; draw(); }; draw();
+  };
+
+  // ---------- settings ----------
+  views.settings = v => {
+    const s = S.settings;
+    v.innerHTML = `<h2>Settings</h2><div class="grid g2">
+      <div class="card"><h3>🔑 Change owner password</h3><form id="pw"><label>Current password</label><input type="password" id="pw0" autocomplete="current-password" required>
+        <label>New password (min 8 characters)</label><input type="password" id="pw1" autocomplete="new-password" minlength="8" required><label>Repeat new password</label><input type="password" id="pw2" autocomplete="new-password" required>
+        <button class="btn" style="margin-top:14px">Change password</button><p class="small mut">All other signed-in owner sessions will be signed out.</p></form></div>
+      <div class="card"><h3>Store details (shown on invoices)</h3><form id="sf"><label>Store name</label><input id="st_n" value="${esc(s.storeName)}"><label>Address</label><input id="st_a" value="${esc(s.address)}">
+        <div class="row3"><div><label>Phone</label><input id="st_p" value="${esc(s.phone)}"></div><div><label>GSTIN</label><input id="st_g" value="${esc(s.gstin)}"></div><div><label>GST % (incl.)</label><input id="st_r" type="number" min="0" max="40" value="${esc(s.gstRate)}"></div></div>
+        <div class="row3"><div><label>Low-stock alert</label><input id="st_l" type="number" min="0" value="${esc(s.lowStock)}"></div><div><label>Bookings per slot</label><input id="st_c" type="number" min="1" value="${esc(s.slotCapacity)}"></div><div></div></div>
+        <label>Service time slots (comma separated)</label><input id="st_s" value="${esc(s.slots.join(", "))}">
+        <button class="btn" style="margin-top:14px">Save settings</button></form></div></div>`;
+    $("#pw").onsubmit = guard(async e => {
+      e.preventDefault();
+      if ($("#pw1").value !== $("#pw2").value) throw new Error("New passwords do not match");
+      const d = await api("/password", "POST", { current: $("#pw0").value, next: $("#pw1").value });
+      token = d.token; sessionStorage.setItem(TK, token); e.target.reset(); toast("Password changed ✔");
+    });
+    $("#sf").onsubmit = guard(async e => {
+      e.preventDefault();
+      const d = await api("/settings", "PUT", { storeName: $("#st_n").value, address: $("#st_a").value, phone: $("#st_p").value, gstin: $("#st_g").value, gstRate: $("#st_r").value, lowStock: $("#st_l").value, slotCapacity: $("#st_c").value, slots: $("#st_s").value.split(",").map(x => x.trim()).filter(Boolean) });
+      S.settings = d.settings; toast("Settings saved ✔");
+    });
+  };
+
+  boot();
+})();

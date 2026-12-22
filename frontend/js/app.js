@@ -99,6 +99,10 @@
       appConfig = await api("/config");
       ui.payMethod = appConfig.razorpayKeyId ? "online" : "store";
     } catch (_) { ui.payMethod = "store"; }
+    try {
+      const r = await api("/products");
+      if (r && Array.isArray(r.products) && r.products.length) DATA.products = r.products;
+    } catch (_) { /* keep bundled catalogue */ }
   }
 
   // Re-read orders/tickets from the server (admin may have changed their status).
@@ -269,6 +273,8 @@
   }
 
   function addToCartItem(item) {
+    const sp = DATA.products.find(x => x.id === item.productId);
+    if (sp && sp.stock === 0) { toast("Sorry, this item is out of stock"); return; }
     const existing = state.cart.find(c => c.key === item.key);
     if (existing) {
       existing.qty += 1;

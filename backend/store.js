@@ -70,6 +70,9 @@ function redisStore() {
       return vals.filter(Boolean).map(v => JSON.parse(v));
     },
     async setIndex(key, value) { await cmd("SET", "idx:" + key, value); },
+    // Small JSON documents (catalogue, settings, admin password, product images).
+    async getConfig(key) { return getJson("cfg:" + key); },
+    async setConfig(key, value) { await cmd("SET", "cfg:" + key, JSON.stringify(value)); },
     async getIndex(key) { return cmd("GET", "idx:" + key); },
     async getState(id) { return getJson("state:" + id); },
     async setState(id, state) { await cmd("SET", "state:" + id, JSON.stringify(state)); },
@@ -86,7 +89,7 @@ function fileStore() {
   const dir = process.env.DATA_DIR || (process.env.VERCEL ? os.tmpdir() : path.join(__dirname, "data"));
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "db.json");
-  let db = { users: [], states: {}, secret: null, records: {}, index: {} };
+  let db = { users: [], states: {}, secret: null, records: {}, index: {}, config: {} };
   try { db = { ...db, ...JSON.parse(fs.readFileSync(file, "utf8")) }; } catch (_) { /* first run */ }
   let timer = null;
   const persist = () => {
@@ -123,6 +126,8 @@ function fileStore() {
       return (db.records[kind] || []).filter(r => !userId || r.userId === userId).slice(0, limit);
     },
     async setIndex(key, value) { db.index[key] = value; persist(); },
+    async getConfig(key) { return (db.config || {})[key] ?? null; },
+    async setConfig(key, value) { db.config = db.config || {}; db.config[key] = value; persist(); },
     async getIndex(key) { return db.index[key] || null; },
     async getState(id) { return db.states[id] || null; },
     async setState(id, state) { db.states[id] = state; persist(); },

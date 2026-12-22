@@ -16,7 +16,7 @@ const PORT = 3470, PORT_B = 3472, MOCK = 3471, RZP_SECRET = "test_secret";
       RAZORPAY_KEY_ID: "rzp_test_x", RAZORPAY_KEY_SECRET: RZP_SECRET, RAZORPAY_WEBHOOK_SECRET: "whsec",
       RAZORPAY_API_BASE: `http://localhost:${MOCK}`,
       TWILIO_ACCOUNT_SID: "ACx", TWILIO_AUTH_TOKEN: "tok", TWILIO_VERIFY_SID: "VAx", TWILIO_VERIFY_BASE: `http://localhost:${MOCK}`,
-      ADMIN_PASSWORD: "adminpw", RATE_LIMIT: "1000",
+      ADMIN_PASSWORD: "adminpw12", RATE_LIMIT: "1000",
       FAST2SMS_API_KEY: "f2s_key", FAST2SMS_BASE: `http://localhost:${MOCK}`, OWNER_PHONE: "9000011111"
     },
     stdio: ["ignore", "inherit", "inherit"]
@@ -34,6 +34,7 @@ const PORT = 3470, PORT_B = 3472, MOCK = 3471, RZP_SECRET = "test_secret";
     failures += await require("./api.test")(`http://localhost:${PORT}`);
     failures += await require("./e2e.test")(`http://localhost:${PORT}`, RZP_SECRET);
     failures += await require("./admin.test")(`http://localhost:${PORT}`);
+    failures += await require("./erp.test")(`http://localhost:${PORT}`);
     failures += await require("./reset.test")(`http://localhost:${PORT}`);
     failures += await require("./sms.test")(`http://localhost:${PORT}`, `http://localhost:${PORT_B}`, `http://localhost:${MOCK}`);
   } catch (e) { console.error(e); failures++; }

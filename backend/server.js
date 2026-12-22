@@ -8,9 +8,11 @@ const crypto = require("crypto");
 
 const PORT = process.env.PORT || 3000;
 const FRONTEND_DIR = path.join(__dirname, "..", "frontend");
+const OWNER_DIR = path.join(__dirname, "..", "owner");
 const store = require("./store");
 const catalog = require("./catalog");
 const sms = require("./sms");
+const products = require("./products");
 const { orderSms, ticketSms, ascii } = require("./messages");
 const OWNER_PHONE = process.env.OWNER_PHONE || ""; // shop owner gets an SMS for every new order / repair
 
@@ -99,9 +101,18 @@ async function authUser(req) {
   const u = await store.getUser(t.uid);
   return u && (u.pv || 0) === t.pv ? u : null; // password change/reset invalidates older sessions
 }
+async function adminConfig() { return store.getConfig("admin"); }
+// The owner password can be changed from the dashboard (stored hashed in the DB); until then ADMIN_PASSWORD env is used.
+async function checkAdminPassword(pw) {
+  const cfg = await adminConfig();
+  if (cfg && cfg.hash) return verifyPassword(pw, cfg.hash);
+  return !!ADMIN_PASSWORD && safeEqual(pw, ADMIN_PASSWORD);
+}
 async function isAdmin(req) {
   const t = await readToken(bearer(req));
-  return !!(t && t.role === "admin");
+  if (!t || t.role !== "admin") return false;
+  const cfg = await adminConfig();
+  return t.pv === ((cfg && cfg.pv) || 0); // changing the password signs out other sessions
 }
 
 // ---------- http helpers ----------
@@ -243,6 +254,20 @@ async function twilio(pathSuffix, form) {
   return { ok: res.ok, data };
 }
 
+// ---------- shop settings & slots ----------
+async function getSettings() {
+  const d = catalog.DATA.store;
+  const saved = (await store.getConfig("settings")) || {};
+  return {
+    storeName: d.fullName, address: d.location + ", Tamil Nadu", phone: d.phone, gstin: "", gstRate: 18, lowStock: 3, slotCapacity: 4,
+    slots: ["10:30 AM", "1:00 PM", "4:30 PM", "6:30 PM"], ...saved
+  };
+}
+async function slotFull(date, slot, settings) {
+  const all = await store.listRecords("ticket", undefined, 2000);
+  return all.filter(t => t.date === date && t.slot === slot && t.status !== "Cancelled").length >= settings.slotCapacity;
+}
+
 // ---------- API ----------
 const STATE_KEYS = ["cart", "deliveryMode", "exchangeCredit", "addresses", "paymentMethods", "customProducts"];
 
@@ -250,7 +275,18 @@ async function handleApi(req, res, pathname) {
   const m = req.method;
   if (pathname === "/api/health") return send(res, 200, { ok: true });
   if (m === "GET" && pathname === "/api/config") {
-    return send(res, 200, { razorpayKeyId: razorpayOn ? RZP_KEY_ID : null, otp: otpMode, adminEnabled: !!ADMIN_PASSWORD, sms: sms.enabled });
+    return send(res, 200, { razorpayKeyId: razorpayOn ? RZP_KEY_ID : null, otp: otpMode, adminEnabled: !!ADMIN_PASSWORD || !!(await adminConfig()), sms: sms.enabled });
+  }
+  if (m === "GET" && pathname === "/api/products") {
+    return send(res, 200, { products: products.publicList(await products.loadAll(store)) }, { "Cache-Control": "no-store" });
+  }
+  let pm;
+  if (m === "GET" && (pm = pathname.match(/^\/api\/product-image\/([\w-]+)$/))) {
+    const data = await store.getConfig("img:" + pm[1]);
+    const mt = data && String(data).match(/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/);
+    if (!mt) return send(res, 404, { error: "No image" });
+    res.writeHead(200, { "Content-Type": mt[1], "Cache-Control": "public, max-age=31536000, immutable", ...SECURITY_HEADERS });
+    return res.end(Buffer.from(mt[2], "base64"));
   }
 
   let raw = "", body = {};
@@ -366,42 +402,205 @@ async function handleApi(req, res, pathname) {
     return send(res, 200, { token: await makeToken(user.id, "user", user.pv || 0), ...(await session(user)) });
   }
 
-  // ----- admin -----
+  // ----- owner / admin (ERP) -----
   if (m === "POST" && pathname === "/api/admin/login") {
-    if (!ADMIN_PASSWORD) return send(res, 503, { error: "Admin dashboard is not configured" });
-    if (!safeEqual(body.password || "", ADMIN_PASSWORD)) return send(res, 401, { error: "Incorrect admin password" });
-    return send(res, 200, { token: await makeToken("admin", "admin") });
+    const cfg = await adminConfig();
+    if (!ADMIN_PASSWORD && !(cfg && cfg.hash)) return send(res, 503, { error: "Admin dashboard is not configured" });
+    if (!(await checkAdminPassword(body.password || ""))) return send(res, 401, { error: "Incorrect admin password" });
+    return send(res, 200, { token: await makeToken("admin", "admin", (cfg && cfg.pv) || 0) });
   }
 
   if (pathname.startsWith("/api/admin/")) {
     if (!(await isAdmin(req))) return send(res, 401, { error: "Admin login required" });
+    const settings = await getSettings();
+    let mm;
 
+    // --- password ---
+    if (m === "POST" && pathname === "/api/admin/password") {
+      if (rateLimited(req)) return send(res, 429, { error: "Too many attempts. Please wait a minute." });
+      const next = String(body.next || "");
+      if (!(await checkAdminPassword(String(body.current || "")))) return send(res, 401, { error: "Current password is incorrect" });
+      if (next.length < 8) return send(res, 400, { error: "New password must be at least 8 characters" });
+      if (next === String(body.current)) return send(res, 400, { error: "New password must be different" });
+      const cfg = (await adminConfig()) || {};
+      const pv = (cfg.pv || 0) + 1; // signs out every other admin session
+      await store.setConfig("admin", { hash: hashPassword(next), pv, changedAt: new Date().toISOString() });
+      return send(res, 200, { token: await makeToken("admin", "admin", pv) });
+    }
+
+    // --- settings ---
+    if (m === "GET" && pathname === "/api/admin/settings") return send(res, 200, { settings, categories: products.CATEGORIES });
+    if (m === "PUT" && pathname === "/api/admin/settings") {
+      const next = {
+        storeName: String(body.storeName ?? settings.storeName).trim().slice(0, 80) || settings.storeName,
+        address: String(body.address ?? settings.address).trim().slice(0, 200),
+        phone: String(body.phone ?? settings.phone).trim().slice(0, 30),
+        gstin: String(body.gstin ?? settings.gstin).trim().toUpperCase().slice(0, 20),
+        gstRate: Math.max(0, Math.min(40, Number(body.gstRate ?? settings.gstRate) || 0)),
+        lowStock: Math.max(0, Math.min(1000, parseInt(body.lowStock ?? settings.lowStock, 10) || 0)),
+        slotCapacity: Math.max(1, Math.min(50, parseInt(body.slotCapacity ?? settings.slotCapacity, 10) || 1)),
+        slots: Array.isArray(body.slots) && body.slots.length
+          ? body.slots.map(s => String(s).trim().slice(0, 12)).filter(Boolean).slice(0, 12) : settings.slots
+      };
+      await store.setConfig("settings", next);
+      return send(res, 200, { settings: next });
+    }
+
+    // --- products / inventory ---
+    if (m === "GET" && pathname === "/api/admin/products") {
+      return send(res, 200, { products: await products.loadAll(store), categories: products.CATEGORIES, lowStock: settings.lowStock });
+    }
+    if (m === "POST" && pathname === "/api/admin/products") {
+      let p;
+      try { p = products.build(body, null); } catch (e) { return send(res, 400, { error: e.message }); }
+      const list = await products.loadAll(store);
+      list.unshift(p);
+      await products.saveAll(store, list);
+      return send(res, 201, { product: p });
+    }
+    if ((mm = pathname.match(/^\/api\/admin\/products\/([\w-]+)$/))) {
+      const list = await products.loadAll(store);
+      const i = list.findIndex(x => x.id === mm[1]);
+      if (i < 0) return send(res, 404, { error: "Product not found" });
+      if (m === "PUT") {
+        try { list[i] = products.build(body, list[i]); } catch (e) { return send(res, 400, { error: e.message }); }
+        await products.saveAll(store, list);
+        return send(res, 200, { product: list[i] });
+      }
+      if (m === "DELETE") {
+        const [gone] = list.splice(i, 1);
+        await products.saveAll(store, list);
+        await store.setConfig("img:" + gone.id, null);
+        return send(res, 200, { ok: true });
+      }
+    }
+    if (m === "POST" && (mm = pathname.match(/^\/api\/admin\/products\/([\w-]+)\/image$/))) {
+      const data = String(body.dataUrl || "");
+      if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(data)) return send(res, 400, { error: "Upload a PNG, JPG or WebP image" });
+      if (data.length > 700_000) return send(res, 400, { error: "Image is too large (max ~500 KB)" });
+      const list = await products.loadAll(store);
+      const p = list.find(x => x.id === mm[1]);
+      if (!p) return send(res, 404, { error: "Product not found" });
+      await store.setConfig("img:" + p.id, data);
+      const url = `/api/product-image/${p.id}?v=${Date.now()}`;
+      p.imageHome = p.imageCatalog = p.imageDetail = p.image5g = url;
+      await products.saveAll(store, list);
+      return send(res, 200, { product: p });
+    }
+
+    // --- point of sale (walk-in billing) ---
+    if (m === "POST" && pathname === "/api/admin/sales") {
+      const list = await products.loadAll(store);
+      const raw = Array.isArray(body.items) ? body.items.slice(0, 40) : [];
+      if (!raw.length) return send(res, 400, { error: "Add at least one item" });
+      const lines = [];
+      for (const it of raw) {
+        const p = list.find(x => x.id === it.productId);
+        if (!p) return send(res, 400, { error: "Unknown product in bill" });
+        const qty = Math.max(1, Math.min(100, parseInt(it.qty, 10) || 1));
+        const unit = it.unitPrice === undefined || it.unitPrice === "" ? p.price : Math.max(0, Math.round(Number(it.unitPrice) || 0));
+        lines.push({ key: "pos|" + p.id, productId: p.id, brand: String(p.brand).toUpperCase(), name: p.name,
+          variant: String(it.variant || "").slice(0, 60) || p.subtitle || "Standard", price: unit, qty, image: p.imageHome });
+      }
+      try { products.checkStock(list, lines); } catch (e) { return send(res, 409, { error: e.message }); }
+      const subtotal = lines.reduce((s, l) => s + l.price * l.qty, 0);
+      const discount = Math.max(0, Math.min(subtotal, Math.round(Number(body.discount) || 0)));
+      const phone10 = normPhone(body.phone);
+      const buyer = phone10.length === 10 ? await store.findUserByPhone(phone10) : null;
+      const payMode = ["Cash", "UPI", "Card"].includes(body.payMode) ? body.payMode : "Cash";
+      const now = new Date().toISOString();
+      const order = {
+        id: newId(), userId: buyer ? buyer.id : null, source: "pos",
+        customer: { name: String(body.customerName || (buyer && buyer.name) || "Walk-in customer").trim().slice(0, 80), phone: phone10.length === 10 ? "+91 " + phone10.slice(0, 5) + " " + phone10.slice(5) : "", email: "" },
+        items: lines, subtotal, bankOffer: 0, exchangeCredit: 0, discount, total: subtotal - discount,
+        deliveryMode: "Pickup", address: null, paymentMethod: "store", payMode, paymentStatus: "paid",
+        status: "Delivered", createdAt: now, deliveredAt: now, note: String(body.note || "").slice(0, 200),
+        history: [{ at: now, event: "Counter sale (" + payMode + ")" }]
+      };
+      await products.reserve(store, lines);
+      while (!(await store.createRecord("order", order))) order.id = newId();
+      return send(res, 201, { order });
+    }
+
+    if (m === "GET" && pathname === "/api/admin/lookup") {
+      const phone10 = normPhone(new URL(req.url, "http://x").searchParams.get("phone"));
+      const u = phone10.length === 10 ? await store.findUserByPhone(phone10) : null;
+      return send(res, 200, { customer: u ? { name: u.name, phone: u.phone } : null });
+    }
+
+    // --- reporting ---
     if (m === "GET" && pathname === "/api/admin/summary") {
-      const [orders, tickets, users] = await Promise.all([store.listRecords("order"), store.listRecords("ticket"), store.listUsers()]);
+      const [orders, tickets, users, plist] = await Promise.all([store.listRecords("order", undefined, 1000), store.listRecords("ticket", undefined, 1000), store.listUsers(), products.loadAll(store)]);
       const byStatus = {};
       orders.forEach(o => { byStatus[o.status] = (byStatus[o.status] || 0) + 1; });
       const today = istDate(new Date().toISOString());
+      const month = istDate(new Date().toISOString()).slice(3);
       const earning = orders.filter(o => o.status !== "Cancelled" && o.paymentStatus === "paid");
+      const tracked = plist.filter(p => p.active !== false && p.stock !== null && p.stock !== undefined);
       return send(res, 200, {
         orders: orders.length, ordersToday: orders.filter(o => istDate(o.createdAt) === today).length,
         revenue: earning.reduce((s, o) => s + o.total, 0),
+        salesToday: earning.filter(o => istDate(o.createdAt) === today).reduce((s, o) => s + o.total, 0),
+        salesMonth: earning.filter(o => istDate(o.createdAt).slice(3) === month).reduce((s, o) => s + o.total, 0),
         pendingPayment: orders.filter(o => o.status === "Awaiting Payment").length,
         activeOrders: orders.filter(o => !["Delivered", "Cancelled"].includes(o.status)).length,
         activeTickets: tickets.filter(t => !["Completed", "Cancelled"].includes(t.status)).length,
-        customers: users.length, byStatus, smsEnabled: sms.enabled, ownerAlerts: !!OWNER_PHONE
+        customers: users.length, byStatus, smsEnabled: sms.enabled, ownerAlerts: !!OWNER_PHONE,
+        products: plist.length, lowStock: tracked.filter(p => p.stock > 0 && p.stock <= (p.lowStockAt || settings.lowStock)).length,
+        outOfStock: tracked.filter(p => p.stock <= 0).length
       });
     }
     if (m === "GET" && pathname === "/api/admin/orders") {
-      return send(res, 200, { orders: await store.listRecords("order"), statuses: ORDER_STATUSES });
+      return send(res, 200, { orders: await store.listRecords("order", undefined, 1000), statuses: ORDER_STATUSES });
     }
     if (m === "GET" && pathname === "/api/admin/tickets") {
-      return send(res, 200, { tickets: await store.listRecords("ticket"), statuses: TICKET_STATUSES });
+      return send(res, 200, { tickets: await store.listRecords("ticket", undefined, 1000), statuses: TICKET_STATUSES, settings, services: catalog.DATA.repairServices.map(s => ({ id: s.id, name: s.name, basePrice: s.basePrice })), brands: Object.keys(catalog.DATA.repairBrands) });
     }
     if (m === "GET" && pathname === "/api/admin/customers") {
-      const users = await store.listUsers();
-      return send(res, 200, { customers: users.map(u => ({ id: u.id, name: u.name, phone: u.phone, email: u.email, createdAt: u.createdAt })) });
+      const [users, orders] = await Promise.all([store.listUsers(), store.listRecords("order", undefined, 1000)]);
+      const agg = {};
+      orders.filter(o => o.userId && o.status !== "Cancelled").forEach(o => {
+        const a = (agg[o.userId] = agg[o.userId] || { orders: 0, spent: 0 });
+        a.orders++; if (o.paymentStatus === "paid") a.spent += o.total;
+      });
+      return send(res, 200, { customers: users.map(u => ({ id: u.id, name: u.name, phone: u.phone, email: u.email, createdAt: u.createdAt, orders: (agg[u.id] || {}).orders || 0, spent: (agg[u.id] || {}).spent || 0 })) });
     }
-    let mm;
+
+    // --- service desk: book a slot for a walk-in / phone customer ---
+    if (m === "POST" && pathname === "/api/admin/tickets") {
+      const brand = String(body.brand || "");
+      let q;
+      try { q = catalog.repairQuote({ serviceId: body.serviceId, brand, quick: true }); } catch (e) { return send(res, 400, { error: e.message }); }
+      const date = String(body.date || "");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return send(res, 400, { error: "Choose a date" });
+      const slot = String(body.slot || "");
+      if (!settings.slots.includes(slot)) return send(res, 400, { error: "Choose a time slot" });
+      const name = String(body.customerName || "").trim().slice(0, 80);
+      const phone10 = normPhone(body.phone);
+      if (!name || phone10.length !== 10) return send(res, 400, { error: "Customer name and a 10-digit phone number are required" });
+      if (await slotFull(date, slot, settings)) return send(res, 409, { error: "That slot is full. Pick another time." });
+      const buyer = await store.findUserByPhone(phone10);
+      const model = String(body.model || "").trim().slice(0, 60);
+      const price = body.price === undefined || body.price === "" ? q.price : Math.max(0, Math.round(Number(body.price) || 0));
+      const ticket = {
+        id: newId(), userId: buyer ? buyer.id : null, source: "walkin",
+        customer: { name, phone: "+91 " + phone10.slice(0, 5) + " " + phone10.slice(5) },
+        title: `${brand}${model ? " " + model : ""} — ${catalog.DATA.repairServices.find(s => s.id === body.serviceId).name}`,
+        subtitle: `${String(body.mode || "Store Visit").slice(0, 20)} • ${date} at ${slot}`,
+        price, date, slot, notes: String(body.notes || "").slice(0, 300),
+        status: "Checked In", createdAt: new Date().toISOString(),
+        history: [{ at: new Date().toISOString(), event: "Booked at service desk" }]
+      };
+      while (!(await store.createRecord("ticket", ticket))) ticket.id = newId();
+      if (sms.enabled) { await notifyCustomer(ticket, ticketSms.created(ticket)); await store.saveRecord("ticket", ticket); }
+      return send(res, 201, { ticket });
+    }
+    if (m === "GET" && pathname === "/api/admin/slots") {
+      const date = new URL(req.url, "http://x").searchParams.get("date") || "";
+      const all = (await store.listRecords("ticket", undefined, 2000)).filter(t => t.date === date && t.status !== "Cancelled");
+      return send(res, 200, { date, capacity: settings.slotCapacity, slots: settings.slots.map(s => ({ slot: s, booked: all.filter(t => t.slot === s).length })) });
+    }
+
     if (m === "POST" && (mm = pathname.match(/^\/api\/admin\/customers\/([\w-]+)\/reset-password$/))) {
       const u = await store.getUser(mm[1]);
       if (!u) return send(res, 404, { error: "Customer not found" });
@@ -421,13 +620,19 @@ async function handleApi(req, res, pathname) {
       const prevStatus = order.status;
       if (body.status) {
         if (!ORDER_STATUSES.includes(body.status)) return send(res, 400, { error: "Invalid status" });
+        // keep stock in step: cancelling returns it, un-cancelling takes it again
+        if (body.status === "Cancelled" && prevStatus !== "Cancelled" && !order.stockReleased) {
+          await products.release(store, order.items); order.stockReleased = true;
+        } else if (prevStatus === "Cancelled" && body.status !== "Cancelled" && order.stockReleased) {
+          try { await products.reserve(store, order.items); order.stockReleased = false; } catch (e) { return send(res, 409, { error: "Cannot reopen: " + e.message }); }
+        }
         order.status = body.status;
         if (body.status === "Delivered") {
           order.deliveredAt = new Date().toISOString();
           if (order.paymentMethod === "store") order.paymentStatus = "paid";
         }
         order.history.push({ at: new Date().toISOString(), event: "Status → " + body.status });
-        if (body.notify !== false && body.status !== prevStatus) await notifyCustomer(order, orderSms.status(order, body.status));
+        if (body.notify !== false && body.status !== prevStatus && order.customer.phone) await notifyCustomer(order, orderSms.status(order, body.status));
       }
       if (body.paymentStatus) {
         if (!["pending", "paid", "pay_at_store", "failed", "refunded"].includes(body.paymentStatus)) return send(res, 400, { error: "Invalid payment status" });
@@ -479,7 +684,8 @@ async function handleApi(req, res, pathname) {
 
   if (m === "POST" && pathname === "/api/orders") {
     let priced;
-    try { priced = catalog.priceCart(body.items); } catch (e) { return send(res, 400, { error: e.message }); }
+    const plist = await products.loadAll(store);
+    try { priced = catalog.priceCart(body.items, plist); } catch (e) { return send(res, 400, { error: e.message }); }
     const { bankOffer, exchangeOff, total } = catalog.computeTotals(priced.subtotal, body.exchangeCredit);
     const deliveryMode = body.deliveryMode === "Delivery" ? "Delivery" : "Pickup";
     let paymentMethod = body.paymentMethod === "online" ? "online" : "store";
@@ -504,6 +710,8 @@ async function handleApi(req, res, pathname) {
         order.rzpOrderId = r.id;
       } catch (e) { return send(res, 502, { error: "Could not start payment: " + e.message }); }
     }
+    try { await products.reserve(store, priced.lines); } catch (e) { return send(res, 409, { error: e.message }); }
+    order.source = "online";
     while (!(await store.createRecord("order", order))) order.id = newId();
     if (order.rzpOrderId) await store.setIndex("rzp:" + order.rzpOrderId, order.id);
     if (paymentMethod === "store" && sms.enabled) {
@@ -542,9 +750,13 @@ async function handleApi(req, res, pathname) {
   if (m === "POST" && pathname === "/api/tickets") {
     let q;
     try { q = catalog.repairQuote(body); } catch (e) { return send(res, 400, { error: e.message }); }
+    const settings = await getSettings();
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || "")) ? String(body.date) : null;
+    const slot = date && settings.slots.includes(String(body.slot || "")) ? String(body.slot) : null;
+    if (date && slot && (await slotFull(date, slot, settings))) return send(res, 409, { error: "That time slot is full. Please pick another slot." });
     const ticket = {
-      id: newId(), userId: user.id, customer: { name: user.name, phone: user.phone },
-      ...q, status: "Checked In", createdAt: new Date().toISOString(),
+      id: newId(), userId: user.id, source: "online", customer: { name: user.name, phone: user.phone },
+      ...q, date, slot, status: "Checked In", createdAt: new Date().toISOString(),
       history: [{ at: new Date().toISOString(), event: "Ticket created" }]
     };
     while (!(await store.createRecord("ticket", ticket))) ticket.id = newId();
@@ -569,10 +781,12 @@ const MIME = {
 };
 function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname);
-  if (rel === "/admin") rel = "/admin.html";
+  if (rel === "/admin" || rel === "/admin.html" || rel === "/owner") { res.writeHead(302, { Location: "/owner/" }); return res.end(); }
   if (rel.endsWith("/")) rel += "index.html";
-  const file = path.normalize(path.join(FRONTEND_DIR, rel));
-  if (!file.startsWith(FRONTEND_DIR)) return send(res, 403, { error: "Forbidden" });
+  const isOwner = rel.startsWith("/owner/");
+  const root = isOwner ? OWNER_DIR : FRONTEND_DIR;
+  const file = path.normalize(path.join(root, isOwner ? rel.slice(6) : rel));
+  if (!file.startsWith(root)) return send(res, 403, { error: "Forbidden" });
   fs.readFile(file, (err, data) => {
     if (err) return send(res, 404, { error: "Not found" });
     const ext = path.extname(file).toLowerCase();
@@ -599,5 +813,5 @@ function handler(req, res) {
 module.exports = handler;
 if (require.main === module) {
   http.createServer(handler).listen(PORT, () =>
-    console.log(`HySpark running on http://localhost:${PORT} (payments: ${razorpayOn ? "razorpay" : "store-only"}, otp: ${otpMode}, sms: ${sms.provider || "off"}, admin: ${ADMIN_PASSWORD ? "on" : "off"})`));
+    console.log(`HySpark running on http://localhost:${PORT} (payments: ${razorpayOn ? "razorpay" : "store-only"}, otp: ${otpMode}, sms: ${sms.provider || "off"}, owner: /owner/)`));
 }

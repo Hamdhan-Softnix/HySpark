@@ -11,7 +11,7 @@ module.exports = async function run(BASE) {
   const ph = "9" + String(Date.now() + 71).slice(-9);
   const su = await call("POST", "/api/auth/signup", { name: "Forgot Pw", phone: ph, password: "oldpass1" });
   const oldTok = su.j.token, uid = su.j.user.id;
-  const A = (await call("POST", "/api/admin/login", { password: "adminpw" })).j.token;
+  const A = (await call("POST", "/api/admin/login", { password: "adminpw12" })).j.token;
 
   ok("reset needs admin", (await call("POST", `/api/admin/customers/${uid}/reset-password`, null, oldTok)).s === 401);
   ok("reset unknown customer 404", (await call("POST", "/api/admin/customers/nope/reset-password", null, A)).s === 404);
@@ -34,16 +34,15 @@ module.exports = async function run(BASE) {
   // ---- UI: admin resets, customer is forced to set a new password ----
   const mk = url => JSDOM.fromURL(BASE + url, { runScripts: "dangerously", resources: "usable", pretendToBeVisual: true, virtualConsole: new VirtualConsole(),
     beforeParse(w) { w.fetch = (u, o) => fetch(new URL(u, BASE), o); w.scrollTo = () => { }; w.confirm = () => true; } });
-  const adm = await mk("/admin"); const ad = adm.window.document; await sleep(1000);
-  const lf = ad.getElementById("login-form"); lf.querySelector("[name=password]").value = "adminpw";
-  lf.dispatchEvent(new adm.window.Event("submit", { bubbles: true, cancelable: true })); await sleep(1500);
-  ad.querySelector("[data-tab=customers]").click(); await sleep(300);
-  const btn = [...ad.querySelectorAll("[data-reset]")].find(b => b.dataset.name === "Forgot Pw");
-  ok("admin sees Reset password button", !!btn);
+  const adm = await mk("/owner/"); const ad = adm.window.document; await sleep(1000);
+  ad.getElementById("lp").value = "adminpw12";
+  ad.getElementById("lf").dispatchEvent(new adm.window.Event("submit", { bubbles: true, cancelable: true })); await sleep(2000);
+  adm.window.location.hash = "customers"; await sleep(500);
+  const btn = ad.querySelector("[data-rs=\"" + uid + "\"]");
+  ok("owner sees Reset password button", !!btn);
   btn.click(); await sleep(1000);
-  const shown = ad.getElementById("reset-result").textContent;
-  const code = ad.querySelector("#reset-result code"); const t2 = code && code.textContent;
-  ok("admin UI shows temporary password once", /^[A-Za-z0-9]{8}$/.test(t2 || "") && ad.getElementById("reset-result").style.display === "block", shown);
+  const code = ad.querySelector("#modal .code"); const t2 = code && code.textContent;
+  ok("owner UI shows temporary password once", /^[A-Za-z0-9]{8}$/.test(t2 || ""), t2);
   adm.window.close();
 
   const cu = await mk("/"); const w = cu.window, d = w.document; await sleep(1200);

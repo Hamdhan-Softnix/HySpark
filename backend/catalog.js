@@ -20,7 +20,7 @@ const DATA = loadData();
 const BANK_OFFER = 3000;
 const clip = (v, n) => String(v ?? "").slice(0, n);
 
-function priceCart(items) {
+function priceCart(items, products = DATA.products) {
   if (!Array.isArray(items) || !items.length) throw new Error("Your cart is empty");
   if (items.length > 20) throw new Error("Too many items in cart");
   const lines = items.map(it => {
@@ -32,8 +32,8 @@ function priceCart(items) {
       return { key, productId: d.productId, brand: d.brand, name: d.title, variant: d.badge, price: d.dealPrice, qty, image: d.image };
     }
     const [pid, finish, size] = key.split("|");
-    const p = DATA.products.find(x => x.id === pid);
-    if (!p) throw new Error("An item in your cart is no longer available");
+    const p = products.find(x => x.id === pid);
+    if (!p || p.active === false) throw new Error("An item in your cart is no longer available");
     const st = (p.storages || []).find(s => s.size === size);
     const price = st ? st.price : p.price;
     return {

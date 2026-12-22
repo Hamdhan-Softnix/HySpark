@@ -1,0 +1,75 @@
+// Owner ERP API tests: products, stock, POS, settings, password change, service slots.
+module.exports = async function run(BASE) {
+  let pass = 0, fail = 0;
+  const ok = (n, c, x = "") => { console.log((c ? "PASS " : "FAIL ") + "erp: " + n + (c ? "" : " — " + x)); c ? pass++ : fail++; };
+  const call = async (m, p, body, tok) => {
+    const r = await fetch(BASE + p, { method: m, headers: { "Content-Type": "application/json", ...(tok ? { Authorization: "Bearer " + tok } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    let j = {}; try { j = await r.json(); } catch { } return { s: r.status, j };
+  };
+  const A = (await call("POST", "/api/admin/login", { password: "adminpw12" })).j.token;
+  const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+  ok("products need admin", (await call("GET", "/api/admin/products")).s === 401);
+  const pub0 = await call("GET", "/api/products");
+  ok("public catalogue served", pub0.s === 200 && pub0.j.products.length > 5);
+  ok("add product validates", (await call("POST", "/api/admin/products", { name: "X" }, A)).s === 400);
+  const np = await call("POST", "/api/admin/products", { name: "Test Charger 25W", brand: "Testco", category: "Charger", price: 799, stock: 2, subtitle: "Fast", image: "/assets/placeholder.svg" }, A);
+  const id = np.j.product && np.j.product.id;
+  ok("product created", np.s === 201 && !!id, JSON.stringify(np.j));
+  ok("new product visible publicly", (await call("GET", "/api/products")).j.products.some(p => p.id === id));
+  const up = await call("POST", `/api/admin/products/${id}/image`, { dataUrl: png }, A);
+  ok("image upload", up.s === 200 && up.j.product.imageHome.startsWith("/api/product-image/"));
+  const im = await fetch(BASE + up.j.product.imageHome); ok("image served", im.status === 200 && im.headers.get("content-type").includes("image/png"));
+  ok("bad image rejected", (await call("POST", `/api/admin/products/${id}/image`, { dataUrl: "data:text/html;base64,AAAA" }, A)).s === 400);
+
+  const su = await call("POST", "/api/auth/signup", { name: "Erp Buyer", phone: "9" + String(Date.now() + 91).slice(-9), password: "secret1" });
+  const order = (qty) => call("POST", "/api/orders", { items: [{ key: `${id}|Standard|Standard`, qty }], paymentMethod: "store" }, su.j.token);
+  const ed = await call("PUT", `/api/admin/products/${id}`, { price: 900 }, A);
+  ok("price edit", ed.j.product.price === 900);
+  const o1 = await order(1);
+  const adminO = (await call("GET", "/api/admin/orders", null, A)).j.orders.find(o => o.id === o1.j.order.ref);
+  ok("checkout uses DB price", o1.s === 201 && adminO && adminO.items[0].price === 900, JSON.stringify(o1.j));
+  const o2 = await order(5);
+  ok("oversell blocked (409)", o2.s === 409, JSON.stringify(o2.j));
+  const sale = await call("POST", "/api/admin/sales", { items: [{ productId: id, qty: 1, unitPrice: 850 }], customerName: "Walk In", payMode: "UPI", discount: 50 }, A);
+  ok("POS sale recorded", sale.s === 201 && sale.j.order.total === 800 && sale.j.order.status === "Delivered", JSON.stringify(sale.j));
+  ok("stock now zero", (await call("GET", "/api/admin/products", null, A)).j.products.find(p => p.id === id).stock === 0);
+  ok("POS blocked when out of stock", (await call("POST", "/api/admin/sales", { items: [{ productId: id, qty: 1 }] }, A)).s === 409);
+  await call("PATCH", `/api/admin/orders/${o1.j.order.ref}`, { status: "Cancelled", notify: false }, A);
+  ok("cancel returns stock", (await call("GET", "/api/admin/products", null, A)).j.products.find(p => p.id === id).stock === 1);
+  const sm = (await call("GET", "/api/admin/summary", null, A)).j;
+  ok("summary has sales & stock KPIs", sm.salesToday >= 800 && typeof sm.lowStock === "number");
+  ok("delete product", (await call("DELETE", `/api/admin/products/${id}`, null, A)).s === 200 && !(await call("GET", "/api/products")).j.products.some(p => p.id === id));
+
+  // settings + service slots
+  const st = await call("PUT", "/api/admin/settings", { slotCapacity: 1, gstin: "33abcde1234f1z5" }, A);
+  ok("settings saved", st.s === 200 && st.j.settings.slotCapacity === 1 && st.j.settings.gstin === "33ABCDE1234F1Z5");
+  const tm = new Date(Date.now() + 864e5 * 2).toISOString().slice(0, 10), slot = st.j.settings.slots[0];
+  const book = b => call("POST", "/api/admin/tickets", { date: tm, slot, customerName: "Desk Cust", phone: "9876543210", brand: "Apple", serviceId: "screen", model: "iPhone 12", ...b }, A);
+  const svc = (await call("GET", "/api/admin/tickets", null, A)).j;
+  const sid = svc.services[0].id, br = svc.brands[0];
+  const t1 = await book({ serviceId: sid, brand: br });
+  ok("walk-in slot booked", t1.s === 201 && t1.j.ticket.slot === slot, JSON.stringify(t1.j));
+  ok("slot full → 409", (await book({ serviceId: sid, brand: br })).s === 409);
+  const board = (await call("GET", "/api/admin/slots?date=" + tm, null, A)).j;
+  ok("slot board shows booking", board.slots.find(s => s.slot === slot).booked === 1);
+  const ct = await call("POST", "/api/tickets", { serviceId: sid, brand: br, date: tm, slot }, su.j.token);
+  ok("customer booking respects capacity", ct.s === 409, JSON.stringify(ct.j));
+  await call("PUT", "/api/admin/settings", { slotCapacity: 4 }, A);
+
+  // owner password change
+  const A2 = (await call("POST", "/api/admin/login", { password: "adminpw12" })).j.token;
+  ok("wrong current pw rejected", (await call("POST", "/api/admin/password", { current: "nope", next: "ownerNew123" }, A)).s === 401);
+  ok("short new pw rejected", (await call("POST", "/api/admin/password", { current: "adminpw12", next: "abc" }, A)).s === 400);
+  const ch = await call("POST", "/api/admin/password", { current: "adminpw12", next: "ownerNew123" }, A);
+  ok("owner password changed", ch.s === 200 && !!ch.j.token);
+  ok("other owner session signed out", (await call("GET", "/api/admin/summary", null, A2)).s === 401);
+  ok("new token works", (await call("GET", "/api/admin/summary", null, ch.j.token)).s === 200);
+  ok("old password dead", (await call("POST", "/api/admin/login", { password: "adminpw12" })).s === 401);
+  ok("new password logs in", (await call("POST", "/api/admin/login", { password: "ownerNew123" })).s === 200);
+  // restore so later tests keep working
+  const back = await call("POST", "/api/admin/password", { current: "ownerNew123", next: "adminpw12" }, ch.j.token);
+  ok("password changed again", back.s === 200);
+  console.log(`ERP tests: ${pass} passed, ${fail} failed`);
+  return fail;
+};

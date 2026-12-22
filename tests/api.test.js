@@ -44,7 +44,7 @@ module.exports = async function run(base) {
  // admin
  ok("admin endpoints need login",(await call("GET","/api/admin/orders")).s===401&&(await call("GET","/api/admin/orders",null,T)).s===401);
  ok("admin wrong password",(await call("POST","/api/admin/login",{password:"nope"})).s===401);
- const al=await call("POST","/api/admin/login",{password:"adminpw"}); ok("admin login",al.s===200); const A=al.j.token;
+ const al=await call("POST","/api/admin/login",{password:"adminpw12"}); ok("admin login",al.s===200); const A=al.j.token;
  const sm=await call("GET","/api/admin/summary",null,A); ok("admin summary",sm.s===200&&sm.j.orders>=3&&sm.j.revenue>=(119900-3000)&&sm.j.customers>=2,JSON.stringify(sm.j));
  const ol=await call("GET","/api/admin/orders",null,A); ok("admin lists orders",ol.j.orders.length>=3);
  const up=await call("PATCH","/api/admin/orders/"+o2.j.order.ref,{status:"Delivered"},A); ok("admin marks delivered → store order paid",up.s===200&&up.j.order.paymentStatus==="paid");

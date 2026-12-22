@@ -22,7 +22,7 @@ module.exports = async function run(A, B, MOCK) {
   ok("order placed → customer SMS", l.some(m => m.to === ph && m.text.includes("#" + o.j.order.ref) && m.text.includes("116900")), JSON.stringify(l));
   ok("order placed → owner SMS", l.some(m => m.to === OWNER && m.text.includes("New order")), JSON.stringify(l));
 
-  const A_TOKEN = (await call(A, "POST", "/api/admin/login", { password: "adminpw" })).j.token;
+  const A_TOKEN = (await call(A, "POST", "/api/admin/login", { password: "adminpw12" })).j.token;
   await reset();
   await call(A, "PATCH", "/api/admin/orders/" + o.j.order.ref, { status: "Ready for Pickup" }, A_TOKEN);
   l = await log(); ok("status change → customer SMS", l.length === 1 && l[0].to === ph && l[0].text.includes("ready for pickup"), JSON.stringify(l));

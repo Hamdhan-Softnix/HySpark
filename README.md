@@ -51,3 +51,11 @@ npm install && npm test
 
 ## Deployment
 Vercel project is connected to this repo; every push to `main` deploys (`vercel.json`: `npm run build:vercel`, Build Output API).
+
+## Owner ERP (`/owner/`)
+
+A separate owner app (folder `owner/`) on the same backend: dashboard, counter billing (POS) with printable invoice, products & stock (add/edit/price/images), orders & sales, **Service Desk** (slot booking with capacity board), customers (reset password), reports (CSV), settings.
+
+- Sign in at `/owner/` (`/admin` redirects there) with the `ADMIN_PASSWORD` env value. **Change it in Settings → Change owner password**; the new password is stored hashed in the database and overrides the env value.
+- Forgot the changed password? Delete the Upstash key `cfg:admin` (or the `config.admin` entry in the local JSON db) to fall back to `ADMIN_PASSWORD`.
+- The product catalogue lives in the database (seeded from `frontend/js/data.js` on first use). Stock is reduced on online orders and counter sales, and returned when an order is cancelled. Leave Stock blank for untracked items.
