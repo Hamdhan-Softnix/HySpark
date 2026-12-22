@@ -12,6 +12,8 @@
   const dayOf = s => isoDate(new Date(s));
 
   const abs = u => (u && !/^(\/|https?:|data:)/.test(u) ? "/" + u : u || "");
+  const setTheme = t => { document.documentElement.dataset.theme = t; try { localStorage.setItem("hyspark_owner_theme", t); } catch (_) { } };
+  try { const t = localStorage.getItem("hyspark_owner_theme"); if (t) document.documentElement.dataset.theme = t; else if (matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.dataset.theme = "dark"; } catch (_) { }
   let token = sessionStorage.getItem(TK) || "";
   const S = { settings: null, products: [], categories: [], orders: [], tickets: [], customers: [], summary: null, meta: {} };
   const pos = { cart: [], q: "", payMode: "Cash", discount: 0, name: "", phone: "", note: "" };
@@ -72,9 +74,11 @@
     $("#app").innerHTML = `<div class="shell"><aside class="side" id="side"><div class="brand">HySpark<small>Owner • Business Manager</small></div>
       ${NAV.map(([k, i, l]) => `<a data-r="${k}" href="#${k}"><span>${i}</span>${l}</a>`).join("")}<div class="grow"></div>
       <a href="/" target="_blank" rel="noopener"><span>🏬</span>View storefront</a><button class="out" id="lo">Sign out</button></aside>
-      <div class="mainwrap"><header class="top"><button class="menu-btn" id="mb" aria-label="Menu">☰</button><input id="gs" class="gsearch" placeholder="Search products, orders, customers…"><span class="sp"></span><span class="who" title="Signed in as owner">Owner</span></header><main><div id="view"></div></main></div></div>`;
+      <div class="mainwrap"><header class="top"><button class="menu-btn" id="mb" aria-label="Menu">☰</button><input id="gs" class="gsearch" placeholder="Search products, orders, customers…"><span class="sp"></span><button class="themebtn" id="tb" title="Dark / light mode" aria-label="Toggle dark mode"></button><span class="who" title="Signed in as owner">Owner</span></header><main><div id="view"></div></main></div></div>`;
     $("#gs").onkeydown = e => { if (e.key !== "Enter") return; const q = e.target.value.trim(); if (!q) return; pf.q = q; of.q = ""; location.hash = "products"; if (route() === "products") show(); };
     $("#lo").onclick = () => logout();
+    const tb = $("#tb"), paint = () => { tb.textContent = document.documentElement.dataset.theme === "dark" ? "☀️" : "🌙"; };
+    tb.onclick = () => { setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); paint(); }; paint();
     $("#mb").onclick = () => $("#side").classList.toggle("open");
     $$("#side a[data-r]").forEach(a => a.onclick = () => $("#side").classList.remove("open"));
     show();

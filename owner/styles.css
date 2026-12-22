@@ -87,3 +87,22 @@ a.btn{text-decoration:none;display:inline-block}
 .slot.on{border-color:var(--pri)}.meter i{background:var(--pri)}
 @media(max-width:860px){.menu-btn{display:inline-block}.top{padding:10px 14px}main{padding:14px}.side{border-right:0;box-shadow:4px 0 20px rgba(0,0,0,.12)}}
 @media(max-width:860px){.shell{grid-template-columns:1fr}.gsearch{min-width:0;flex:1}}
+
+/* ===== Dark mode ===== */
+[data-theme=dark]{--bg:#0f1512;--card:#18201c;--ink:#e8efeb;--mut:#93a39b;--line:#2a3530;--pri2:#16372b;color-scheme:dark}
+[data-theme=dark] body{background:var(--bg);color:var(--ink)}
+[data-theme=dark] .side,[data-theme=dark] .top,[data-theme=dark] .modal,[data-theme=dark] .login .box{background:var(--card);color:var(--ink)}
+[data-theme=dark] .side a{color:#c9d6cf}[data-theme=dark] .side a:hover{background:#1f2a25}[data-theme=dark] .side a.on{color:#fff}
+[data-theme=dark] .side .brand{color:#fff}
+[data-theme=dark] input,[data-theme=dark] select,[data-theme=dark] textarea,[data-theme=dark] .gsearch,[data-theme=dark] .slot,[data-theme=dark] .pc,[data-theme=dark] .btn.ghost{background:#111a16;color:var(--ink);border-color:var(--line)}
+[data-theme=dark] .slot.on{background:var(--pri2)}
+[data-theme=dark] .mini{background:#111a16}
+[data-theme=dark] .donut::before{background:var(--card)}
+[data-theme=dark] .thumb{background:#223029}
+[data-theme=dark] .pill{background:#26332d;color:#cfdad4}
+[data-theme=dark] .pill.ok{background:#12382a;color:#4ade80}[data-theme=dark] .pill.warn{background:#3d2f0e;color:#fbbf24}[data-theme=dark] .pill.bad{background:#40181a;color:#f87171}[data-theme=dark] .pill.pri{background:#16372b;color:#34d399}
+[data-theme=dark] .btn.sec{background:#16372b;color:#34d399}[data-theme=dark] .btn.bad{background:#40181a;color:#f87171}
+[data-theme=dark] .code{background:#111a16}[data-theme=dark] .meter{background:#26332d}
+[data-theme=dark] .more,[data-theme=dark] .hint{color:#34d399}
+[data-theme=dark] .menu-btn{background:var(--card);color:var(--ink)}
+.themebtn{background:none;border:1px solid var(--line);border-radius:99px;padding:6px 11px;cursor:pointer;font-size:15px;color:inherit}
