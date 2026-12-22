@@ -95,18 +95,11 @@
   }
 
   async function loadConfig() {
-    try {
-      appConfig = await api("/config");
-      ui.payMethod = appConfig.razorpayKeyId ? "online" : "store";
-    } catch (_) { ui.payMethod = "store"; }
-    try {
-      const r = await api("/products");
-      if (r && Array.isArray(r.products) && r.products.length) DATA.products = r.products;
-    } catch (_) { /* keep bundled catalogue */ }
-    try {
-      const r = await api("/deals");
-      if (r && Array.isArray(r.deals)) DATA.deals = r.deals;
-    } catch (_) { /* keep bundled deals */ }
+    // fetched in parallel so the first paint is not delayed
+    const [cfg, prods, deals] = await Promise.all([api("/config").catch(() => null), api("/products").catch(() => null), api("/deals").catch(() => null)]);
+    if (cfg) { appConfig = cfg; ui.payMethod = cfg.razorpayKeyId ? "online" : "store"; } else ui.payMethod = "store";
+    if (prods && Array.isArray(prods.products) && prods.products.length) DATA.products = prods.products; // else keep bundled catalogue
+    if (deals && Array.isArray(deals.deals)) DATA.deals = deals.deals;
   }
 
   // Re-read orders/tickets from the server (admin may have changed their status).

@@ -34,7 +34,7 @@ module.exports = async function run(BASE) {
   // ---- UI: admin resets, customer is forced to set a new password ----
   const mk = url => JSDOM.fromURL(BASE + url, { runScripts: "dangerously", resources: "usable", pretendToBeVisual: true, virtualConsole: new VirtualConsole(),
     beforeParse(w) { w.fetch = (u, o) => fetch(new URL(u, BASE), o); w.scrollTo = () => { }; w.confirm = () => true; } });
-  const adm = await mk("/owner/"); const ad = adm.window.document; await sleep(1000);
+  const adm = await mk("/owner/"); const ad = adm.window.document; for (let i = 0; i < 80 && !ad.getElementById("lp"); i++) await sleep(100);
   ad.getElementById("lp").value = "adminpw12";
   ad.getElementById("lf").dispatchEvent(new adm.window.Event("submit", { bubbles: true, cancelable: true })); await sleep(2000);
   adm.window.location.hash = "customers"; await sleep(500);
@@ -45,8 +45,9 @@ module.exports = async function run(BASE) {
   ok("owner UI shows temporary password once", /^[A-Za-z0-9]{8}$/.test(t2 || ""), t2);
   adm.window.close();
 
-  const cu = await mk("/"); const w = cu.window, d = w.document; await sleep(1200);
-  w.location.hash = "login"; await sleep(300);
+  const cu = await mk("/"); const w = cu.window, d = w.document;
+  for (let i = 0; i < 80 && !d.getElementById("login-form"); i++) await sleep(100);
+  w.location.hash = "login"; await sleep(500);
   const f = d.getElementById("login-form"); f.querySelector("[name=identifier]").value = ph; f.querySelector("[name=password]").value = t2;
   f.dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true })); await sleep(1500);
   const pf = d.getElementById("pw-form");

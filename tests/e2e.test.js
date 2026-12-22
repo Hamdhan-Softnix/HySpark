@@ -30,7 +30,8 @@ module.exports = async function run(BASE, RZP_SECRET) {
     }
   });
   const w = dom.window, d = w.document;
-  await sleep(1500);
+  for (let i = 0; i < 80 && !d.getElementById("login-form"); i++) await sleep(100); // wait for the app to boot (slow on a busy machine)
+  await sleep(300);
   const go = async h => { w.location.hash = h; await sleep(300); };
   const text = () => d.body.textContent.replace(/\s+/g, " ");
   const submit = f => f.dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
