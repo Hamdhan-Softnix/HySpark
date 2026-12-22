@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node backend/server.js",
     "build:vercel": "node build-vercel.js",
-    "test:e2e": "node tests/e2e.js"
+    "test": "node tests/run.js"
   },
   "engines": {
     "node": ">=18"

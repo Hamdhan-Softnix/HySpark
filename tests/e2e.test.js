@@ -1,0 +1,111 @@
+// End-to-end browser-flow test (jsdom). Razorpay's popup is replaced by a stub that
+// returns a correctly signed payment (or dismisses), so the real server verification runs.
+const { JSDOM, VirtualConsole } = require("jsdom");
+const crypto = require("crypto");
+
+module.exports = async function run(BASE, RZP_SECRET) {
+  const errors = [];
+  const results = [];
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const check = (name, ok, extra = "") => { results.push(ok); console.log((ok ? "PASS " : "FAIL ") + name + (ok || !extra ? "" : " — " + extra)); };
+
+  const vc = new VirtualConsole();
+  vc.on("jsdomError", e => errors.push("jsdomError: " + (e.detail || e.message)));
+  vc.on("error", e => errors.push("console.error: " + e));
+  const dom = await JSDOM.fromURL(BASE + "/", {
+    runScripts: "dangerously", resources: "usable", pretendToBeVisual: true, virtualConsole: vc,
+    beforeParse(w) {
+      w.fetch = (u, o) => fetch(new URL(u, BASE), o);
+      w.scrollTo = () => { };
+      w.__rzp = "pay";
+      w.Razorpay = function (opts) {
+        this.on = () => { };
+        this.open = () => {
+          if (w.__rzp === "dismiss") return opts.modal.ondismiss();
+          const id = "pay_" + Date.now();
+          const sig = crypto.createHmac("sha256", RZP_SECRET).update(opts.order_id + "|" + id).digest("hex");
+          opts.handler({ razorpay_payment_id: id, razorpay_order_id: opts.order_id, razorpay_signature: sig });
+        };
+      };
+    }
+  });
+  const w = dom.window, d = w.document;
+  await sleep(1500);
+  const go = async h => { w.location.hash = h; await sleep(300); };
+  const text = () => d.body.textContent.replace(/\s+/g, " ");
+  const submit = f => f.dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
+  const set = (f, name, v) => { f.querySelector(`[name=${name}]`).value = v; };
+  const addIphone = async () => { await go("product/iphone-16-pro"); d.getElementById("pdp-add-cart").click(); await sleep(500); await go("cart"); };
+
+  check("starts on login", w.location.hash === "#login" && !!d.getElementById("login-form"));
+  await go("cart");
+  check("cart protected when logged out", w.location.hash === "#login");
+
+  await go("signup");
+  const phone = "9" + String(Date.now()).slice(-9);
+  const sf = d.getElementById("signup-form");
+  set(sf, "fullName", "Test Customer"); set(sf, "phone", phone); set(sf, "email", ""); set(sf, "password", "secret1");
+  submit(sf); await sleep(1200);
+  check("signup → home", w.location.hash === "#home", w.location.hash);
+
+  for (const r of ["home", "products", "5g", "deals", "exchange", "service", "book-repair", "cart", "account", "orders", "repair-tickets", "saved-addresses", "emi-payments", "product/iphone-16-pro"]) {
+    await go(r);
+    check("page /" + r + " renders", d.getElementById("app").innerHTML.length > 500 && w.location.hash === "#" + r);
+  }
+  await go("account");
+  check("new account has no demo data", !text().includes("Mohamed") && !text().includes("okhdfcbank"));
+
+  // --- Online payment (Razorpay) ---
+  await addIphone();
+  check("cart offers online payment", !!d.querySelector("[data-pay-method=online]"));
+  d.getElementById("place-order-btn").click(); await sleep(1500);
+  check("online order paid → orders page", w.location.hash === "#orders");
+  check("order shows confirmed & paid online", text().includes("Confirmed") && text().includes("Paid online"), text().slice(0, 400));
+
+  // --- Pay at store ---
+  await addIphone();
+  d.querySelector("[data-pay-method=store]").click(); await sleep(200);
+  d.getElementById("place-order-btn").click(); await sleep(1500);
+  check("store order placed", w.location.hash === "#orders" && text().includes("Pay at store"));
+
+  // --- Abandoned payment then "Pay Now" ---
+  await addIphone();
+  d.querySelector("[data-pay-method=online]").click(); await sleep(200);
+  w.__rzp = "dismiss";
+  d.getElementById("place-order-btn").click(); await sleep(1500);
+  check("dismissed payment leaves order awaiting", text().includes("Awaiting Payment") && !!d.querySelector("[data-pay-order]"), w.location.hash + " :: " + text().slice(0, 600));
+  w.__rzp = "pay";
+  d.querySelector("[data-pay-order]").click(); await sleep(1500);
+  check("Pay Now completes payment", !d.querySelector("[data-pay-order]") && (text().match(/Paid online/g) || []).length === 2);
+
+  // --- Repair booking goes through server ---
+  await go("book-repair");
+  submit(d.getElementById("full-repair-form")); await sleep(1200);
+  check("repair ticket booked", w.location.hash === "#repair-tickets" && /#HS-[0-9A-F]{6}/.test(text()));
+
+  // --- Sign out, wrong password, OTP login ---
+  await go("account"); await sleep(600);
+  d.getElementById("signout-btn").click(); await sleep(500);
+  check("signout → login", w.location.hash === "#login");
+  const lf = d.getElementById("login-form");
+  set(lf, "identifier", phone); set(lf, "password", "wrong"); submit(lf); await sleep(900);
+  check("wrong password rejected", w.location.hash === "#login");
+
+  d.getElementById("otp-login-btn").click(); await sleep(200);
+  const pf = d.getElementById("otp-phone-form");
+  set(pf, "phone", phone); submit(pf); await sleep(900);
+  const vf = d.getElementById("otp-verify-form");
+  check("OTP step 2 shown", vf && vf.style.display === "flex");
+  set(vf, "otp", "000000"); submit(vf); await sleep(900);
+  check("wrong OTP rejected", w.location.hash === "#login");
+  set(d.getElementById("otp-verify-form"), "otp", "123456"); submit(d.getElementById("otp-verify-form")); await sleep(1200);
+  check("OTP login → home", w.location.hash === "#home", w.location.hash);
+  await go("orders");
+  check("orders & tickets restored from server", (text().match(/#HS-[0-9A-F]{6}/g) || []).length >= 3);
+
+  console.log("JS errors:", errors.length ? errors : "none");
+  const failed = results.filter(x => !x).length;
+  console.log(`E2E tests: ${results.length - failed}/${results.length} passed`);
+  w.close();
+  return failed + errors.length;
+};

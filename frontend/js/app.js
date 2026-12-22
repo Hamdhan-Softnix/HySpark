@@ -26,7 +26,9 @@
 
   // ---------- Backend API ----------
   const TOKEN_KEY = "hyspark_token";
-  const SYNC_KEYS = ["cart", "deliveryMode", "exchangeCredit", "orders", "repairTickets", "addresses", "paymentMethods", "customProducts"];
+  // Orders & repair tickets live on the server only (they cannot be edited from the browser).
+  const SYNC_KEYS = ["cart", "deliveryMode", "exchangeCredit", "addresses", "paymentMethods", "customProducts"];
+  let appConfig = { razorpayKeyId: null, otp: "off" };
 
   async function api(path, method = "GET", body) {
     const token = localStorage.getItem(TOKEN_KEY);
@@ -85,19 +87,79 @@
       ...base,
       ...fresh,
       customProducts: (fresh.customProducts) || [],
+      orders: data.orders || [],
+      repairTickets: data.tickets || [],
       user: { ...base.user, ...data.user, loggedIn: true }
     };
     saveState();
   }
 
+  async function loadConfig() {
+    try {
+      appConfig = await api("/config");
+      ui.payMethod = appConfig.razorpayKeyId ? "online" : "store";
+    } catch (_) { ui.payMethod = "store"; }
+  }
+
+  // Re-read orders/tickets from the server (admin may have changed their status).
+  async function refreshRemote() {
+    if (!localStorage.getItem(TOKEN_KEY) || !state.user.loggedIn) return;
+    try {
+      const d = await api("/me");
+      state.orders = d.orders || [];
+      state.repairTickets = d.tickets || [];
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) { }
+      render();
+    } catch (_) { }
+  }
+
+  function upsertOrder(o) {
+    const i = state.orders.findIndex(x => x.ref === o.ref);
+    if (i >= 0) state.orders[i] = o; else state.orders.unshift(o);
+  }
+
+  function loadRazorpay() {
+    return new Promise((resolve, reject) => {
+      if (window.Razorpay) return resolve();
+      const sc = document.createElement("script");
+      sc.src = "https://checkout.razorpay.com/v1/checkout.js";
+      sc.onload = resolve;
+      sc.onerror = () => reject(new Error("Could not load the payment window. Check your internet connection."));
+      document.head.appendChild(sc);
+    });
+  }
+
+  // Opens Razorpay Checkout; verifies the payment on the server. Resolves true if paid.
+  async function completePayment(rz) {
+    await loadRazorpay();
+    const result = await new Promise(resolve => {
+      const box = new window.Razorpay({
+        key: rz.keyId, amount: rz.amount, currency: rz.currency, name: rz.name,
+        description: rz.description, order_id: rz.orderId, prefill: rz.prefill,
+        theme: { color: "#E5322D" },
+        handler: resp => resolve({ ok: true, resp }),
+        modal: { ondismiss: () => resolve({ ok: false }) }
+      });
+      box.on("payment.failed", r => toast((r.error && r.error.description) || "Payment failed. Please try again."));
+      box.open();
+    });
+    if (!result.ok) { toast("Payment not completed. You can pay later from My Orders."); return false; }
+    const v = await api("/orders/verify", "POST", result.resp);
+    upsertOrder(v.order);
+    saveState();
+    toast("Payment successful! Your order is confirmed.");
+    return true;
+  }
+
   async function restoreSession() {
+    await loadConfig();
     if (!localStorage.getItem(TOKEN_KEY)) {
       state.user.loggedIn = false; // no server session -> must log in
       return;
     }
     try {
       const data = await api("/me");
-      applyAuth({ token: localStorage.getItem(TOKEN_KEY), user: data.user, state: data.state });
+      applyAuth({ token: localStorage.getItem(TOKEN_KEY), user: data.user, state: data.state, orders: data.orders, tickets: data.tickets });
     } catch (err) {
       if (err.status === 401) {
         localStorage.removeItem(TOKEN_KEY);
@@ -143,6 +205,7 @@
     repairDate: isoDate(new Date()),
     repairQuickDateIdx: 0,
     repairTimeSlot: "10:30 AM",
+    payMethod: "store",
     showLoginPassword: false,
     showSignupPassword: false
   };
@@ -1110,8 +1173,20 @@
               <span class="h2-card">Total</span>
               <span class="price-bold red" style="font-size:24px;">${formatINR(total)}</span>
             </div>
+            <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px;">
+              <span class="field-label">Payment</span>
+              ${appConfig.razorpayKeyId ? `
+                <button type="button" class="mode-card ${ui.payMethod === "online" ? "active" : ""}" data-pay-method="online" style="width:100%;">
+                  <span class="mode-card-title"><span>Pay Online</span></span>
+                  <span class="subtext-sm">UPI • Cards • Net Banking • Wallets (Razorpay)</span>
+                </button>` : ""}
+              <button type="button" class="mode-card ${ui.payMethod === "store" || !appConfig.razorpayKeyId ? "active" : ""}" data-pay-method="store" style="width:100%;">
+                <span class="mode-card-title"><span>${state.deliveryMode === "Pickup" ? "Pay at Store" : "Pay on Delivery"}</span></span>
+                <span class="subtext-sm">Cash / UPI / Card when you collect</span>
+              </button>
+            </div>
             <button type="button" id="place-order-btn" class="btn-primary btn-lg" style="margin-top:8px;" ${state.cart.length ? "" : "disabled"}>
-              <span>Place Order — ${formatINR(total)}</span>
+              <span>${ui.payMethod === "online" && appConfig.razorpayKeyId ? "Pay" : "Place Order"} — ${formatINR(total)}</span>
               <img src="${DATA.assets.arrowWhiteCart}" alt="" style="width:16px;height:16px;" />
             </button>
           </aside>
@@ -1269,7 +1344,9 @@
               </div>
               <div style="border-top:1px solid var(--border-color);padding-top:13px;display:flex;align-items:center;justify-content:space-between;">
                 <span class="subtext-sm">${esc(o.footerLeft)}</span>
-                ${o.statusFilter === "Active"
+                ${o.needsPayment
+        ? `<button type="button" class="btn-primary btn-md" data-pay-order="${esc(o.ref)}">Pay Now</button>`
+        : o.statusFilter === "Active"
         ? `<a href="tel:+917598474375" class="btn-primary btn-md" data-call-store="1">Call Store</a>`
         : `<button type="button" class="btn-secondary" style="padding:8px 16px;font-size:12px;" data-buy-again="${esc(o.productId)}">Buy Again</button>`}
               </div>
@@ -1509,11 +1586,12 @@
               </div>
               <button type="submit" class="btn-primary" style="width:100%;">Login</button>
             </form>
+            ${appConfig.otp !== "off" ? `
             <div class="or-divider">or</div>
             <button type="button" id="otp-login-btn" class="btn-secondary" style="width:100%;">
               <img src="${DATA.assets.otpIcon}" alt="" style="width:16px;height:16px;" />
               <span>Login with Mobile OTP</span>
-            </button>
+            </button>` : ""}
             <p class="subtext-sm" style="text-align:center;">
               New to HySpark Mobiles? <a href="#signup" class="link-red" style="font-size:12px;">Create Account</a>
             </p>
@@ -1659,25 +1737,59 @@
 
   function openOtpModal() {
     const root = document.getElementById("modal-root");
+    const demo = appConfig.otp === "demo";
+    const close = () => { root.innerHTML = ""; };
     root.innerHTML = `
       <div class="modal-backdrop" id="modal-backdrop">
         <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="otp-title">
           <div style="display:flex;align-items:center;justify-content:space-between;">
-            <h2 id="otp-title" class="h2-card">Verify Mobile OTP</h2>
+            <h2 id="otp-title" class="h2-card">Login with Mobile OTP</h2>
             <button type="button" id="close-modal-btn" class="btn-secondary" style="padding:4px 10px;">✕</button>
           </div>
-          <p class="subtext-sm">Demo login: enter your registered mobile number and any 4-digit OTP (e.g. <strong>4821</strong>).</p>
-          <form id="otp-verify-form" style="display:flex;flex-direction:column;gap:12px;">
-            <input type="tel" name="phone" class="field-input" placeholder="Registered mobile number" required />
-            <input type="text" name="otp" class="field-input" value="4821" maxlength="6" required />
+          <form id="otp-phone-form" style="display:flex;flex-direction:column;gap:12px;">
+            <p class="subtext-sm">Enter your registered mobile number. We'll send a 6-digit OTP by SMS.</p>
+            <input type="tel" name="phone" class="field-input" placeholder="10-digit mobile number" required />
+            <button type="submit" class="btn-primary" style="width:100%;">Send OTP</button>
+          </form>
+          <form id="otp-verify-form" style="display:none;flex-direction:column;gap:12px;">
+            <p class="subtext-sm" id="otp-hint"></p>
+            <input type="text" name="otp" class="field-input" inputmode="numeric" maxlength="8" placeholder="Enter OTP" autocomplete="one-time-code" required />
             <button type="submit" class="btn-primary" style="width:100%;">Verify &amp; Sign In</button>
+            <button type="button" id="otp-resend" class="link-red" style="border:none;background:none;padding:0;font-size:12px;">Resend OTP</button>
           </form>
         </div>
       </div>
     `;
+    document.getElementById("close-modal-btn").addEventListener("click", close);
+    document.getElementById("modal-backdrop").addEventListener("click", e => { if (e.target.id === "modal-backdrop") close(); });
+    const phoneForm = document.getElementById("otp-phone-form");
+    const verifyForm = document.getElementById("otp-verify-form");
+    let phone = "";
+    async function sendOtp() {
+      try {
+        await api("/auth/otp/send", "POST", { phone });
+        phoneForm.style.display = "none";
+        verifyForm.style.display = "flex";
+        document.getElementById("otp-hint").textContent = demo
+          ? `Demo mode: enter 4821 (no SMS is sent).`
+          : `OTP sent to +91 ${phone}. It expires in a few minutes.`;
+        verifyForm.querySelector("[name=otp]").focus();
+      } catch (e) { toast(e.message); }
+    }
+    phoneForm.addEventListener("submit", e => {
+      e.preventDefault();
+      phone = String(new FormData(phoneForm).get("phone") || "").replace(/\D/g, "").slice(-10);
+      sendOtp();
+    });
+    document.getElementById("otp-resend").addEventListener("click", sendOtp);
+    verifyForm.addEventListener("submit", e => {
+      e.preventDefault();
+      submitAuth(verifyForm, "/auth/otp/verify", { phone, otp: String(new FormData(verifyForm).get("otp") || "") },
+        u => `Welcome back, ${u.name}!`);
+    });
   }
 
-  // ---------- Main Render & Event Wiring ----------
+
   function render() {
     const { route, sub, params } = getRoute();
     const app = document.getElementById("app");
@@ -1897,25 +2009,21 @@
         render();
       });
     });
+    async function bookTicket(payload, message) {
+      try {
+        const d = await api("/tickets", "POST", payload);
+        state.repairTickets.unshift(d.ticket);
+        saveState();
+        toast(message(d.ticket));
+        navigate("repair-tickets");
+      } catch (e) { toast(e.message || "Could not book the repair"); }
+    }
     const quickSrvForm = document.getElementById("quick-service-form");
     if (quickSrvForm) {
       quickSrvForm.addEventListener("submit", e => {
         e.preventDefault();
         const srv = DATA.repairServices.find(s => s.id === ui.serviceId) || DATA.repairServices[0];
-        const price = getServicePrice(ui.serviceBrand, srv);
-        const ticketNo = "#HS-" + String(Date.now()).slice(-6);
-        state.repairTickets.unshift({
-          id: ticketNo,
-          status: "In Progress",
-          active: true,
-          title: `${ui.serviceBrand} — ${srv.name}`,
-          subtitle: `Express Lab • ${srv.time}`,
-          price,
-          stage: 1
-        });
-        saveState();
-        toast(`Slot booked! Ticket ${ticketNo} created.`);
-        navigate("repair-tickets");
+        bookTicket({ serviceId: srv.id, brand: ui.serviceBrand, quick: true }, t => `Slot booked! Ticket ${t.id} created.`);
       });
     }
 
@@ -1954,20 +2062,8 @@
         e.preventDefault();
         const srv = DATA.repairServices.find(s => s.id === ui.repairServiceId) || DATA.repairServices[0];
         const brand = Object.keys(DATA.repairBrands).find(b => DATA.repairBrands[b].modelLabel === ui.repairModel) || "Apple";
-        const price = getServicePrice(brand, srv);
-        const ticketNo = "#HS-" + String(Date.now()).slice(-6);
-        state.repairTickets.unshift({
-          id: ticketNo,
-          status: "In Progress",
-          active: true,
-          title: `${ui.repairModel} — ${srv.name}`,
-          subtitle: `${ui.repairMode} • ${ui.repairDate} at ${ui.repairTimeSlot}`,
-          price,
-          stage: 1
-        });
-        saveState();
-        toast(`Repair confirmed (${ticketNo}) for ${ui.repairTimeSlot}`);
-        navigate("repair-tickets");
+        bookTicket({ serviceId: srv.id, brand, mode: ui.repairMode, date: ui.repairDate, slot: ui.repairTimeSlot },
+          t => `Repair confirmed (${t.id}) for ${ui.repairTimeSlot}`);
       });
     }
 
@@ -2012,34 +2108,49 @@
         render();
       });
     });
+    document.querySelectorAll("[data-pay-method]").forEach(btn => {
+      btn.addEventListener("click", () => { ui.payMethod = btn.dataset.payMethod; render(); });
+    });
     const placeOrderBtn = document.getElementById("place-order-btn");
     if (placeOrderBtn) {
-      placeOrderBtn.addEventListener("click", () => {
+      placeOrderBtn.addEventListener("click", async () => {
         if (!state.cart.length) return;
-        const first = state.cart[0];
-        const subtotal = state.cart.reduce((s, i) => s + i.price * i.qty, 0);
-        const total = Math.max(0, subtotal - 3000 - (state.exchangeCredit || 0));
-        const orderId = "#HS-" + String(Date.now()).slice(-6);
-        state.orders.unshift({
-          id: orderId,
-          date: "Placed " + longDate(new Date()),
-          status: state.deliveryMode === "Pickup" ? "Ready for Pickup" : "Out for Delivery",
-          statusFilter: "Active",
-          tone: "red",
-          productId: first.productId,
-          title: state.cart.length > 1 ? `${first.name} + ${state.cart.length - 1} more` : first.name,
-          subtitle: `${first.variant} • ${state.deliveryMode === "Pickup" ? "Showroom Pickup" : "Same-Day Delivery"}`,
-          price: total,
-          footerLeft: "HySpark Ramanathapuram",
-          image: first.image
-        });
-        state.cart = [];
-        state.exchangeCredit = 0;
-        saveState();
-        toast(`Order ${orderId} placed successfully!`);
-        navigate("orders");
+        placeOrderBtn.disabled = true;
+        try {
+          const defAddr = (state.addresses || []).find(a => a.isDefault);
+          const data = await api("/orders", "POST", {
+            items: state.cart,
+            deliveryMode: state.deliveryMode,
+            exchangeCredit: state.exchangeCredit || 0,
+            paymentMethod: appConfig.razorpayKeyId ? ui.payMethod : "store",
+            addressId: defAddr ? defAddr.id : undefined
+          });
+          upsertOrder(data.order);
+          state.cart = [];
+          state.exchangeCredit = 0;
+          saveState();
+          if (data.razorpay) {
+            try { await completePayment(data.razorpay); } catch (e) { toast(e.message); }
+          } else {
+            toast(`Order ${data.order.id} placed successfully!`);
+          }
+          navigate("orders");
+        } catch (e) {
+          toast(e.message || "Could not place the order");
+          placeOrderBtn.disabled = false;
+        }
       });
     }
+    document.querySelectorAll("[data-pay-order]").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          const d = await api(`/orders/${btn.dataset.payOrder}/pay`, "POST");
+          await completePayment(d.razorpay);
+        } catch (e) { toast(e.message); }
+        render();
+      });
+    });
 
     // Account, Orders, Addresses, Payments
     const signoutBtn = document.getElementById("signout-btn");
@@ -2208,22 +2319,12 @@
         render();
       });
     }
-    const otpVerifyForm = document.getElementById("otp-verify-form");
-    if (otpVerifyForm) {
-      otpVerifyForm.addEventListener("submit", e => {
-        e.preventDefault();
-        const fd = new FormData(otpVerifyForm);
-        submitAuth(otpVerifyForm, "/auth/otp", {
-          phone: String(fd.get("phone") || ""),
-          otp: String(fd.get("otp") || "")
-        }, u => `OTP verified! Welcome, ${u.name}`);
-      });
-    }
   }
 
   window.addEventListener("hashchange", () => {
     window.scrollTo(0, 0);
     render();
+    if (["orders", "repair-tickets", "account"].includes(getRoute().route)) refreshRemote();
   });
 
   restoreSession().finally(() => {

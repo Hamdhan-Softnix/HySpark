@@ -5,11 +5,15 @@ fs.rmSync(out, { recursive: true, force: true });
 fs.cpSync(path.join(__dirname, "frontend"), path.join(out, "static"), { recursive: true });
 const fn = path.join(out, "functions", "api", "index.func");
 fs.mkdirSync(path.join(fn, "backend"), { recursive: true });
-for (const f of ["server.js", "store.js"]) fs.copyFileSync(path.join(__dirname, "backend", f), path.join(fn, "backend", f));
+for (const f of ["server.js", "store.js", "catalog.js"]) fs.copyFileSync(path.join(__dirname, "backend", f), path.join(fn, "backend", f));
+fs.copyFileSync(path.join(__dirname, "frontend", "js", "data.js"), path.join(fn, "backend", "data.js")); // catalogue for server-side pricing
 fs.writeFileSync(path.join(fn, "index.js"), 'module.exports = require("./backend/server.js");\n');
 fs.writeFileSync(path.join(fn, ".vc-config.json"), JSON.stringify({ runtime: "nodejs22.x", handler: "index.js", launcherType: "Nodejs" }));
 fs.writeFileSync(path.join(out, "config.json"), JSON.stringify({
   version: 3,
-  routes: [{ src: "/api/(.*)", dest: "/api/index" }]
+  routes: [
+    { src: "/api/(.*)", dest: "/api/index" },
+    { src: "/admin", dest: "/admin.html" }
+  ]
 }));
 console.log("built", out);

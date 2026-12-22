@@ -44,8 +44,32 @@ function redisStore() {
         return false;
       }
       await cmd("SET", "user:" + user.id, JSON.stringify(user));
+      await cmd("LPUSH", "users:all", user.id);
       return true;
     },
+    async listUsers(limit = 500) {
+      const ids = await cmd("LRANGE", "users:all", 0, limit - 1);
+      if (!ids || !ids.length) return [];
+      const vals = await cmd("MGET", ...ids.map(i => "user:" + i));
+      return vals.filter(Boolean).map(v => JSON.parse(v));
+    },
+    // Generic records (orders, tickets): newest first, indexed per user and globally.
+    async createRecord(kind, rec) {
+      if ((await cmd("SET", kind + ":" + rec.id, JSON.stringify(rec), "NX")) !== "OK") return false;
+      await cmd("LPUSH", kind + ":all", rec.id);
+      if (rec.userId) await cmd("LPUSH", kind + ":user:" + rec.userId, rec.id);
+      return true;
+    },
+    async saveRecord(kind, rec) { await cmd("SET", kind + ":" + rec.id, JSON.stringify(rec)); },
+    async getRecord(kind, id) { return getJson(kind + ":" + id); },
+    async listRecords(kind, userId, limit = 300) {
+      const ids = await cmd("LRANGE", userId ? kind + ":user:" + userId : kind + ":all", 0, limit - 1);
+      if (!ids || !ids.length) return [];
+      const vals = await cmd("MGET", ...ids.map(i => kind + ":" + i));
+      return vals.filter(Boolean).map(v => JSON.parse(v));
+    },
+    async setIndex(key, value) { await cmd("SET", "idx:" + key, value); },
+    async getIndex(key) { return cmd("GET", "idx:" + key); },
     async getState(id) { return getJson("state:" + id); },
     async setState(id, state) { await cmd("SET", "state:" + id, JSON.stringify(state)); },
     async getSecret(fallback) {
@@ -61,7 +85,7 @@ function fileStore() {
   const dir = process.env.DATA_DIR || (process.env.VERCEL ? os.tmpdir() : path.join(__dirname, "data"));
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "db.json");
-  let db = { users: [], states: {}, secret: null };
+  let db = { users: [], states: {}, secret: null, records: {}, index: {} };
   try { db = { ...db, ...JSON.parse(fs.readFileSync(file, "utf8")) }; } catch (_) { /* first run */ }
   let timer = null;
   const persist = () => {
@@ -80,6 +104,24 @@ function fileStore() {
       if (db.users.some(u => phoneOf(u) === phone || (user.email && u.email === user.email))) return false;
       db.users.push(user); persist(); return true;
     },
+    async listUsers(limit = 500) { return db.users.slice().reverse().slice(0, limit); },
+    async createRecord(kind, rec) {
+      const list = (db.records[kind] = db.records[kind] || []);
+      if (list.some(r => r.id === rec.id)) return false;
+      list.unshift(rec); persist(); return true;
+    },
+    async saveRecord(kind, rec) {
+      const list = (db.records[kind] = db.records[kind] || []);
+      const i = list.findIndex(r => r.id === rec.id);
+      if (i >= 0) list[i] = rec; else list.unshift(rec);
+      persist();
+    },
+    async getRecord(kind, id) { return (db.records[kind] || []).find(r => r.id === id) || null; },
+    async listRecords(kind, userId, limit = 300) {
+      return (db.records[kind] || []).filter(r => !userId || r.userId === userId).slice(0, limit);
+    },
+    async setIndex(key, value) { db.index[key] = value; persist(); },
+    async getIndex(key) { return db.index[key] || null; },
     async getState(id) { return db.states[id] || null; },
     async setState(id, state) { db.states[id] = state; persist(); },
     async getSecret(fallback) {
