@@ -68,7 +68,7 @@
   }
 
   // ---------- shell / routing ----------
-  const NAV = [["dashboard", "📊", "Dashboard"], ["pos", "🧾", "New Sale (POS)"], ["parties", "🤝", "Parties"], ["purchase", "📥", "Purchase"], ["expenses", "💸", "Expenses"], ["products", "📦", "Products & Stock"], ["deals", "🏷️", "Deals & Offers"], ["orders", "🛒", "Orders & Sales"], ["service", "🛠️", "Service Desk"], ["customers", "👥", "Customers"], ["reports", "📈", "Reports"], ["settings", "⚙️", "Settings"]];
+  const NAV = [["dashboard", "📊", "Dashboard"], ["pos", "🧾", "New Sale (POS)"], ["parties", "🤝", "Parties"], ["purchase", "📥", "Purchase"], ["expenses", "💸", "Expenses"], ["transaction", "🔁", "Transaction"], ["accounting", "📒", "Accounting"], ["products", "📦", "Products & Stock"], ["deals", "🏷️", "Deals & Offers"], ["orders", "🛒", "Orders & Sales"], ["service", "🛠️", "Service Desk"], ["customers", "👥", "Customers"], ["reports", "📈", "Reports"], ["settings", "⚙️", "Settings"]];
   const route = () => (location.hash.replace("#", "") || "dashboard").split("?")[0];
   function renderShell() {
     $("#app").innerHTML = `<div class="shell"><aside class="side" id="side"><div class="brand">HySpark<small>Owner • Business Manager</small></div>
@@ -344,6 +344,60 @@
       <div class="card tw" style="margin-top:14px"><table><tr><th>Date</th><th>Category</th><th>Note</th><th>Mode</th><th class="r">Amount</th><th></th></tr>${S.expenses.map(x => `<tr><td class="small">${esc(x.date)}</td><td>${esc(x.category)}</td><td class="small">${esc(x.note)}</td><td class="small">${esc(x.payMode)}</td><td class="r b">${inr(x.amount)}</td><td class="r"><button class="btn bad sm" data-ex="${esc(x.id)}">Remove</button></td></tr>`).join("") || '<tr><td colspan="6" class="mut">No expenses yet.</td></tr>'}</table></div>`;
     $("#ef").onsubmit = guard(async e => { e.preventDefault(); await api("/expenses", "POST", { date: $("#e_d").value, amount: $("#e_a").value, category: $("#e_c").value, payMode: $("#e_m").value, note: $("#e_n").value }); toast("Expense added ✔"); await refresh(); });
     $$("[data-ex]").forEach(b => b.onclick = guard(async () => { if (!confirm("Remove this expense?")) return; await api("/expenses/" + b.dataset.ex, "DELETE"); toast("Removed"); await refresh(); }));
+  };
+
+  // ---------- ledger (Transaction + Accounting) ----------
+  const modeOf = o => o.payMode || (o.paymentMethod === "online" ? "Online" : "Pay at store");
+  function ledger() {
+    const rows = [];
+    S.orders.filter(o => o.status !== "Cancelled" && o.paymentStatus === "paid").forEach(o => rows.push({ at: o.paymentMethod === "store" && o.deliveredAt ? o.deliveredAt : o.createdAt, type: "Sale", ref: "#" + o.id, who: o.customer.name, mode: modeOf(o), inn: o.total, out: 0 }));
+    S.purchases.filter(p => !p.cancelled).forEach(p => (p.payments || []).forEach(x => rows.push({ at: x.at, type: "Purchase payment", ref: p.invoiceNo || "Bill " + p.id.slice(0, 4), who: p.partyName, mode: x.payMode, inn: 0, out: x.amount })));
+    S.expenses.forEach(e => rows.push({ at: e.date + "T12:00:00", type: "Expense", ref: e.category, who: e.note || "", mode: e.payMode, inn: 0, out: e.amount }));
+    rows.forEach(r => { r.date = dayOf(r.at); });
+    return rows.sort((a, b) => (b.at < a.at ? -1 : 1));
+  }
+  const lg = { from: isoDate(new Date(Date.now() - 29 * 864e5)), to: isoDate(new Date()), type: "", mode: "" };
+  views.transaction = v => {
+    v.innerHTML = `<h2>Transactions</h2><div class="bar"><label style="margin:0">From</label><input type="date" id="tf" value="${lg.from}"><label style="margin:0">To</label><input type="date" id="tt" value="${lg.to}">
+      <select id="ty"><option value="">All types</option>${["Sale", "Purchase payment", "Expense"].map(t => `<option ${lg.type === t ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <select id="tm"><option value="">All modes</option>${["Cash", "UPI", "Card", "Bank", "Online", "Pay at store"].map(t => `<option ${lg.mode === t ? "selected" : ""}>${t}</option>`).join("")}</select><span class="sp"></span><button class="btn ghost" id="tc">⬇ CSV</button></div><div id="tb2"></div>`;
+    const draw = () => {
+      const list = ledger().filter(r => r.date >= lg.from && r.date <= lg.to && (!lg.type || r.type === lg.type) && (!lg.mode || r.mode === lg.mode));
+      const inn = list.reduce((t, r) => t + r.inn, 0), out = list.reduce((t, r) => t + r.out, 0);
+      $("#tb2").innerHTML = `<div class="grid g4" style="margin-bottom:14px"><div class="gk gk-green"><div class="l">MONEY IN</div><div class="v">${inr(inn)}</div><div class="s">${list.filter(r => r.inn).length} receipts</div></div><div class="gk gk-red"><div class="l">MONEY OUT</div><div class="v">${inr(out)}</div><div class="s">${list.filter(r => r.out).length} payments</div></div><div class="gk ${inn - out >= 0 ? "gk-purple" : "gk-orange"}"><div class="l">NET</div><div class="v">${inr(inn - out)}</div><div class="s">in − out</div></div></div>
+        <div class="card tw"><table><tr><th>Date</th><th>Type</th><th>Reference</th><th>Party / note</th><th>Mode</th><th class="r">In</th><th class="r">Out</th></tr>${list.map(r => `<tr><td class="small">${esc(r.date)}</td><td>${pill(r.type, r.type === "Sale" ? "ok" : r.type === "Expense" ? "bad" : "warn")}</td><td class="b">${esc(r.ref)}</td><td class="small">${esc(r.who)}</td><td class="small">${esc(r.mode)}</td><td class="r" style="color:var(--ok)">${r.inn ? "+" + inr(r.inn) : ""}</td><td class="r" style="color:var(--bad)">${r.out ? "−" + inr(r.out) : ""}</td></tr>`).join("") || '<tr><td colspan="7" class="mut">No transactions in this range.</td></tr>'}</table></div>`;
+      $("#tc").onclick = () => csv("transactions.csv", [["Date", "Type", "Reference", "Party/Note", "Mode", "In", "Out"], ...list.map(r => [r.date, r.type, r.ref, r.who, r.mode, r.inn, r.out])]);
+    };
+    $("#tf").onchange = e => { lg.from = e.target.value; draw(); }; $("#tt").onchange = e => { lg.to = e.target.value; draw(); };
+    $("#ty").onchange = e => { lg.type = e.target.value; draw(); }; $("#tm").onchange = e => { lg.mode = e.target.value; draw(); };
+    draw();
+  };
+
+  views.accounting = v => {
+    v.innerHTML = `<h2>Accounting</h2><div class="bar"><label style="margin:0">From</label><input type="date" id="af" value="${lg.from}"><label style="margin:0">To</label><input type="date" id="at" value="${lg.to}"></div><div id="ab"></div>`;
+    const draw = () => {
+      const rows = ledger().filter(r => r.date >= lg.from && r.date <= lg.to);
+      const inn = rows.reduce((t, r) => t + r.inn, 0), out = rows.reduce((t, r) => t + r.out, 0);
+      const sales = rows.filter(r => r.type === "Sale").reduce((t, r) => t + r.inn, 0), exp = rows.filter(r => r.type === "Expense").reduce((t, r) => t + r.out, 0);
+      const bills = S.purchases.filter(p => !p.cancelled && p.date >= lg.from && p.date <= lg.to).reduce((t, p) => t + p.total, 0);
+      const modes = {}; rows.forEach(r => { const m = modes[r.mode] = modes[r.mode] || { i: 0, o: 0 }; m.i += r.inn; m.o += r.out; });
+      const recv = S.orders.filter(o => o.status !== "Cancelled" && !["paid", "refunded"].includes(o.paymentStatus));
+      const pay = S.purchases.filter(p => !p.cancelled && p.total > p.paid);
+      const cats = {}; S.expenses.filter(e => e.date >= lg.from && e.date <= lg.to).forEach(e => { cats[e.category] = (cats[e.category] || 0) + e.amount; });
+      const cost = {}; S.products.forEach(p => { cost[p.id] = p.cost || 0; });
+      let cogs = 0; S.orders.filter(o => o.status !== "Cancelled" && o.paymentStatus === "paid" && dayOf(o.createdAt) >= lg.from && dayOf(o.createdAt) <= lg.to).forEach(o => (o.items || []).forEach(l => { cogs += (cost[l.productId] || 0) * l.qty; }));
+      const gross = sales - cogs, net = gross - exp;
+      $("#ab").innerHTML = `<div class="grid g4"><div class="gk gk-green"><div class="l">CASH IN</div><div class="v">${inr(inn)}</div><div class="s">sales received</div></div><div class="gk gk-red"><div class="l">CASH OUT</div><div class="v">${inr(out)}</div><div class="s">suppliers + expenses</div></div>
+        <div class="gk gk-orange"><div class="l">RECEIVABLES</div><div class="v">${inr(recv.reduce((t, o) => t + o.total, 0))}</div><div class="s">${recv.length} unpaid orders</div></div><div class="gk gk-purple"><div class="l">PAYABLES</div><div class="v">${inr(pay.reduce((t, p) => t + p.total - p.paid, 0))}</div><div class="s">${pay.length} unpaid bills</div></div></div>
+        <div class="grid g2" style="margin-top:14px">
+        <div class="card"><h3>Profit & loss</h3><table><tr><td>Sales</td><td class="r">${inr(sales)}</td></tr><tr><td>Cost of goods sold</td><td class="r">− ${inr(cogs)}</td></tr><tr><td class="b">Gross profit</td><td class="r b">${inr(gross)}</td></tr><tr><td>Expenses</td><td class="r">− ${inr(exp)}</td></tr><tr><td class="b">${net >= 0 ? "Net profit" : "Net loss"}</td><td class="r b" style="color:${net >= 0 ? "var(--ok)" : "var(--bad)"}">${inr(net)}</td></tr><tr><td class="mut small">Stock bought in period (not deducted)</td><td class="r mut small">${inr(bills)}</td></tr></table></div>
+        <div class="card"><h3>Money by payment mode</h3><table><tr><th>Mode</th><th class="r">In</th><th class="r">Out</th><th class="r">Net</th></tr>${Object.entries(modes).map(([k, m]) => `<tr><td>${esc(k)}</td><td class="r">${inr(m.i)}</td><td class="r">${inr(m.o)}</td><td class="r b">${inr(m.i - m.o)}</td></tr>`).join("") || '<tr><td colspan="4" class="mut">No transactions.</td></tr>'}</table></div>
+        <div class="card"><h3>Receivables — customers who owe</h3>${recv.length ? `<table>${recv.slice(0, 10).map(o => `<tr><td class="b">#${esc(o.id)}</td><td>${esc(o.customer.name)}<div class="small mut">${esc(o.status)}</div></td><td class="r b">${inr(o.total)}</td></tr>`).join("")}</table>` : '<p class="mut">Nothing pending 👍</p>'}</div>
+        <div class="card"><h3>Payables — suppliers you owe</h3>${pay.length ? `<table>${pay.slice(0, 10).map(p => `<tr><td class="b">${esc(p.partyName)}<div class="small mut">${esc(p.invoiceNo || p.date)}</div></td><td class="r b">${inr(p.total - p.paid)}</td></tr>`).join("")}</table>` : '<p class="mut">All suppliers paid 👍</p>'}</div>
+        <div class="card"><h3>Expenses by category</h3>${Object.keys(cats).length ? `<table>${Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([k, a]) => `<tr><td>${esc(k)}</td><td class="r b">${inr(a)}</td></tr>`).join("")}</table>` : '<p class="mut">No expenses in this range.</p>'}</div></div>`;
+    };
+    $("#af").onchange = e => { lg.from = e.target.value; draw(); }; $("#at").onchange = e => { lg.to = e.target.value; draw(); };
+    draw();
   };
 
   // ---------- deals ----------
