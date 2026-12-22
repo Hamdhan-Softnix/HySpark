@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: hyspark
+    runtime: node
+    plan: free
+    buildCommand: echo "no build"
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: JWT_SECRET
+        generateValue: true

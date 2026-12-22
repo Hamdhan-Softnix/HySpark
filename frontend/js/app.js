@@ -24,10 +24,95 @@
 
   let state = loadState();
 
+  // ---------- Backend API ----------
+  const TOKEN_KEY = "hyspark_token";
+  const SYNC_KEYS = ["cart", "deliveryMode", "exchangeCredit", "orders", "repairTickets", "addresses", "paymentMethods", "customProducts"];
+
+  async function api(path, method = "GET", body) {
+    const token = localStorage.getItem(TOKEN_KEY);
+    const res = await fetch("/api" + path, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: "Bearer " + token } : {})
+      },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data.error || "Request failed");
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  let syncTimer = null;
+  function syncToServer() {
+    if (!localStorage.getItem(TOKEN_KEY) || !state.user.loggedIn) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => {
+      const payload = {};
+      SYNC_KEYS.forEach(k => { payload[k] = state[k]; });
+      api("/state", "PUT", payload).catch(err => {
+        if (err.status === 401) { localStorage.removeItem(TOKEN_KEY); }
+      });
+    }, 400);
+  }
+
   function saveState() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (_) { }
+    syncToServer();
+  }
+
+  // Apply an auth response ({ token, user, state }) to local state.
+  function applyAuth(data) {
+    localStorage.setItem(TOKEN_KEY, data.token);
+    const base = clone(DATA.initialState);
+    const fresh = data.state
+      ? data.state
+      : { cart: [], orders: [], repairTickets: [] }; // brand-new account: no demo data
+    state = {
+      ...base,
+      ...fresh,
+      customProducts: (fresh.customProducts) || [],
+      user: { ...base.user, ...data.user, loggedIn: true }
+    };
+    saveState();
+  }
+
+  async function restoreSession() {
+    if (!localStorage.getItem(TOKEN_KEY)) {
+      state.user.loggedIn = false; // no server session -> must log in
+      return;
+    }
+    try {
+      const data = await api("/me");
+      applyAuth({ token: localStorage.getItem(TOKEN_KEY), user: data.user, state: data.state });
+    } catch (err) {
+      if (err.status === 401) {
+        localStorage.removeItem(TOKEN_KEY);
+        state.user.loggedIn = false;
+        saveState();
+      }
+    }
+  }
+
+  async function submitAuth(form, path, payload, welcome) {
+    const btn = form.querySelector("button[type=submit]");
+    if (btn) btn.disabled = true;
+    try {
+      const data = await api(path, "POST", payload);
+      applyAuth(data);
+      toast(welcome(data.user));
+      closeModal();
+      navigate("home");
+    } catch (err) {
+      toast(err.message || "Something went wrong");
+      if (btn) btn.disabled = false;
+    }
   }
 
   // Transient UI state
@@ -1564,8 +1649,9 @@
             <h2 id="otp-title" class="h2-card">Verify Mobile OTP</h2>
             <button type="button" id="close-modal-btn" class="btn-secondary" style="padding:4px 10px;">✕</button>
           </div>
-          <p class="subtext-sm">Demo 4-digit OTP sent to ${esc(state.user.phone)} (enter any 4 digits, e.g. <strong>4821</strong>).</p>
+          <p class="subtext-sm">Demo login: enter your registered mobile number and any 4-digit OTP (e.g. <strong>4821</strong>).</p>
           <form id="otp-verify-form" style="display:flex;flex-direction:column;gap:12px;">
+            <input type="tel" name="phone" class="field-input" placeholder="Registered mobile number" required />
             <input type="text" name="otp" class="field-input" value="4821" maxlength="6" required />
             <button type="submit" class="btn-primary" style="width:100%;">Verify &amp; Sign In</button>
           </form>
@@ -1936,6 +2022,9 @@
     const signoutBtn = document.getElementById("signout-btn");
     if (signoutBtn) {
       signoutBtn.addEventListener("click", () => {
+        clearTimeout(syncTimer);
+        localStorage.removeItem(TOKEN_KEY);
+        state = { ...clone(DATA.initialState), customProducts: [] };
         state.user.loggedIn = false;
         saveState();
         toast("Signed out of HySpark account");
@@ -2014,10 +2103,11 @@
     if (loginForm) {
       loginForm.addEventListener("submit", e => {
         e.preventDefault();
-        state.user.loggedIn = true;
-        saveState();
-        toast(`Welcome back, ${state.user.name}!`);
-        navigate("home");
+        const fd = new FormData(loginForm);
+        submitAuth(loginForm, "/auth/login", {
+          identifier: String(fd.get("identifier") || ""),
+          password: String(fd.get("password") || "")
+        }, u => `Welcome back, ${u.name}!`);
       });
     }
     const signupForm = document.getElementById("signup-form");
@@ -2025,14 +2115,12 @@
       signupForm.addEventListener("submit", e => {
         e.preventDefault();
         const fd = new FormData(signupForm);
-        const fullName = String(fd.get("fullName") || "Mohamed Hamdhan").trim();
-        const phone = String(fd.get("phone") || "+91 75984 74375").trim();
-        const email = String(fd.get("email") || "").trim();
-        const initials = fullName.split(/\s+/).slice(0, 2).map(w => w[0]?.toUpperCase() || "").join("") || "HS";
-        state.user = { ...state.user, name: fullName, initials, phone, email: email || state.user.email, loggedIn: true };
-        saveState();
-        toast(`Account created for ${fullName}!`);
-        navigate("home");
+        submitAuth(signupForm, "/auth/signup", {
+          name: String(fd.get("fullName") || "").trim(),
+          phone: String(fd.get("phone") || "").trim(),
+          email: String(fd.get("email") || "").trim(),
+          password: String(fd.get("password") || "")
+        }, u => `Account created for ${u.name}!`);
       });
     }
     // Redirect logged-in users away from auth pages
@@ -2101,11 +2189,11 @@
     if (otpVerifyForm) {
       otpVerifyForm.addEventListener("submit", e => {
         e.preventDefault();
-        state.user.loggedIn = true;
-        saveState();
-        closeModal();
-        toast(`OTP verified! Welcome, ${state.user.name}`);
-        navigate("home");
+        const fd = new FormData(otpVerifyForm);
+        submitAuth(otpVerifyForm, "/auth/otp", {
+          phone: String(fd.get("phone") || ""),
+          otp: String(fd.get("otp") || "")
+        }, u => `OTP verified! Welcome, ${u.name}`);
       });
     }
   }
@@ -2115,9 +2203,11 @@
     render();
   });
 
-  if (!window.location.hash) {
-    window.location.hash = "#login";
-  } else {
-    render();
-  }
+  restoreSession().finally(() => {
+    if (!window.location.hash) {
+      window.location.hash = "#login";
+    } else {
+      render();
+    }
+  });
 })();
