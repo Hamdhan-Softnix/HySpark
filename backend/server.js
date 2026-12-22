@@ -7,39 +7,15 @@ const crypto = require("crypto");
 
 const PORT = process.env.PORT || 3000;
 const FRONTEND_DIR = path.join(__dirname, "..", "frontend");
-const DATA_DIR = process.env.DATA_DIR || (process.env.VERCEL ? require("os").tmpdir() : path.join(__dirname, "data"));
-const DB_FILE = path.join(DATA_DIR, "db.json");
-const SECRET = process.env.JWT_SECRET ||
-  (process.env.VERCEL ? require("crypto").createHash("sha256").update("hyspark|" + (process.env.VERCEL_PROJECT_ID || "") + (process.env.VERCEL_URL || "")).digest("hex") : loadOrCreateSecret());
+const store = require("./store");
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-fs.mkdirSync(DATA_DIR, { recursive: true });
-
-function loadOrCreateSecret() {
-  const dir = process.env.DATA_DIR || (process.env.VERCEL ? require("os").tmpdir() : path.join(__dirname, "data"));
-  const file = path.join(dir, ".secret");
-  fs.mkdirSync(dir, { recursive: true });
-  if (fs.existsSync(file)) return fs.readFileSync(file, "utf8");
-  const s = crypto.randomBytes(32).toString("hex");
-  fs.writeFileSync(file, s);
-  return s;
-}
-
-// ---------- tiny JSON "database" ----------
-let db = { users: [], states: {} };
-try {
-  db = JSON.parse(fs.readFileSync(DB_FILE, "utf8"));
-} catch (_) { /* first run */ }
-
-let writeTimer = null;
-function persist() {
-  clearTimeout(writeTimer);
-  writeTimer = setTimeout(() => {
-    const tmp = DB_FILE + ".tmp";
-    fs.writeFile(tmp, JSON.stringify(db), err => {
-      if (!err) fs.rename(tmp, DB_FILE, () => { });
-    });
-  }, 100);
+// Signing secret: JWT_SECRET env var, else a random one persisted in the store.
+let secretPromise = null;
+function getSecret() {
+  if (process.env.JWT_SECRET) return Promise.resolve(process.env.JWT_SECRET);
+  if (!secretPromise) secretPromise = store.getSecret(crypto.randomBytes(32).toString("hex"));
+  return secretPromise;
 }
 
 // ---------- auth helpers ----------
@@ -54,15 +30,15 @@ function verifyPassword(password, stored) {
   return orig.length === test.length && crypto.timingSafeEqual(orig, test);
 }
 function b64(obj) { return Buffer.from(JSON.stringify(obj)).toString("base64url"); }
-function sign(data) { return crypto.createHmac("sha256", SECRET).update(data).digest("base64url"); }
-function makeToken(userId) {
+async function sign(data) { return crypto.createHmac("sha256", await getSecret()).update(data).digest("base64url"); }
+async function makeToken(userId) {
   const body = b64({ uid: userId, exp: Date.now() + TOKEN_TTL_MS });
-  return `${body}.${sign(body)}`;
+  return `${body}.${await sign(body)}`;
 }
-function readToken(token) {
+async function readToken(token) {
   if (!token || !token.includes(".")) return null;
   const [body, sig] = token.split(".");
-  const expected = sign(body);
+  const expected = await sign(body);
   if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
   try {
     const p = JSON.parse(Buffer.from(body, "base64url").toString());
@@ -95,10 +71,10 @@ function readBody(req) {
     req.on("error", reject);
   });
 }
-function authUser(req) {
+async function authUser(req) {
   const h = req.headers.authorization || "";
-  const uid = readToken(h.startsWith("Bearer ") ? h.slice(7) : "");
-  return uid ? db.users.find(u => u.id === uid) : null;
+  const uid = await readToken(h.startsWith("Bearer ") ? h.slice(7) : "");
+  return uid ? store.getUser(uid) : null;
 }
 
 const STATE_KEYS = ["cart", "deliveryMode", "exchangeCredit", "orders", "repairTickets", "addresses", "paymentMethods", "customProducts"];
@@ -121,9 +97,6 @@ async function handleApi(req, res, pathname) {
     if (!name) return send(res, 400, { error: "Name is required" });
     if (phone.length !== 10) return send(res, 400, { error: "Enter a valid 10-digit mobile number" });
     if (password.length < 6) return send(res, 400, { error: "Password must be at least 6 characters" });
-    if (db.users.some(u => normPhone(u.phone) === phone || (email && u.email === email))) {
-      return send(res, 409, { error: "An account with this phone/email already exists" });
-    }
     const user = {
       id: crypto.randomUUID(),
       name,
@@ -134,20 +107,21 @@ async function handleApi(req, res, pathname) {
       password: hashPassword(password),
       createdAt: new Date().toISOString()
     };
-    db.users.push(user);
-    persist();
-    return send(res, 201, { token: makeToken(user.id), user: publicUser(user), state: null });
+    if (!(await store.createUser(user, phone))) {
+      return send(res, 409, { error: "An account with this phone/email already exists" });
+    }
+    return send(res, 201, { token: await makeToken(user.id), user: publicUser(user), state: null });
   }
 
   if (m === "POST" && pathname === "/api/auth/login") {
     const id = String(body.identifier || "").trim().toLowerCase();
     const password = String(body.password || "");
     const phone = normPhone(id);
-    const user = db.users.find(u => (u.email && u.email === id) || (phone.length === 10 && normPhone(u.phone) === phone));
+    const user = (id.includes("@") ? await store.findUserByEmail(id) : null) || (phone.length === 10 ? await store.findUserByPhone(phone) : null);
     if (!user || !verifyPassword(password, user.password)) {
       return send(res, 401, { error: "Invalid phone/email or password" });
     }
-    return send(res, 200, { token: makeToken(user.id), user: publicUser(user), state: db.states[user.id] || null });
+    return send(res, 200, { token: await makeToken(user.id), user: publicUser(user), state: await store.getState(user.id) });
   }
 
   // Demo mobile OTP login: any 4+ digit code for a registered phone number.
@@ -155,23 +129,22 @@ async function handleApi(req, res, pathname) {
     const phone = normPhone(body.phone);
     const otp = String(body.otp || "");
     if (!/^\d{4,6}$/.test(otp)) return send(res, 400, { error: "Enter a valid OTP" });
-    const user = db.users.find(u => normPhone(u.phone) === phone);
+    const user = await store.findUserByPhone(phone);
     if (!user) return send(res, 404, { error: "No account found for this number. Please sign up first." });
-    return send(res, 200, { token: makeToken(user.id), user: publicUser(user), state: db.states[user.id] || null });
+    return send(res, 200, { token: await makeToken(user.id), user: publicUser(user), state: await store.getState(user.id) });
   }
 
-  const user = authUser(req);
+  const user = await authUser(req);
   if (!user) return send(res, 401, { error: "Not authenticated" });
 
   if (m === "GET" && pathname === "/api/me") {
-    return send(res, 200, { user: publicUser(user), state: db.states[user.id] || null });
+    return send(res, 200, { user: publicUser(user), state: await store.getState(user.id) });
   }
 
   if (m === "PUT" && pathname === "/api/state") {
     const next = {};
     for (const k of STATE_KEYS) if (k in body) next[k] = body[k];
-    db.states[user.id] = { ...(db.states[user.id] || {}), ...next };
-    persist();
+    await store.setState(user.id, { ...((await store.getState(user.id)) || {}), ...next });
     return send(res, 200, { ok: true });
   }
 
