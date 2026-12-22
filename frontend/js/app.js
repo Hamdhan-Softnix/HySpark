@@ -178,6 +178,7 @@
       toast(welcome(data.user));
       closeModal();
       navigate("home");
+      if (data.user.mustChange) openPasswordModal(true);
     } catch (err) {
       toast(err.message || "Something went wrong");
       if (btn) btn.disabled = false;
@@ -1215,6 +1216,7 @@
           </div>
           <div style="display:flex;align-items:center;gap:12px;">
             <span class="badge-pill badge-green" style="padding:4px 12px;font-size:12px;">Verified</span>
+            <button type="button" id="change-pw-btn" class="btn-secondary" style="padding:9px 17px;font-size:12px;">Change Password</button>
             <button type="button" id="signout-btn" class="btn-secondary" style="padding:9px 17px;font-size:12px;color:var(--brand-red);">
               <img src="${DATA.assets.signOut}" alt="" style="width:16px;height:16px;" />
               <span>Switch Account / Sign Out</span>
@@ -1735,6 +1737,49 @@
     `;
   }
 
+  // Change-password dialog. forced=true (after an admin reset) cannot be dismissed.
+  function openPasswordModal(forced) {
+    const root = document.getElementById("modal-root");
+    const close = () => { root.innerHTML = ""; };
+    root.innerHTML = `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pw-title">
+          <div style="display:flex;align-items:center;justify-content:space-between;">
+            <h2 id="pw-title" class="h2-card">${forced ? "Set a new password" : "Change password"}</h2>
+            ${forced ? "" : '<button type="button" id="close-modal-btn" class="btn-secondary" style="padding:4px 10px;">✕</button>'}
+          </div>
+          ${forced ? '<p class="subtext-sm">Your password was reset by the store. Enter the temporary password you were given, then choose your own.</p>' : ""}
+          <form id="pw-form" style="display:flex;flex-direction:column;gap:12px;">
+            <input type="password" name="current" class="field-input" placeholder="${forced ? "Temporary password" : "Current password"}" autocomplete="current-password" required />
+            <input type="password" name="next" class="field-input" placeholder="New password (min 6 characters)" minlength="6" autocomplete="new-password" required />
+            <input type="password" name="confirm" class="field-input" placeholder="Confirm new password" minlength="6" autocomplete="new-password" required />
+            <button type="submit" class="btn-primary" style="width:100%;">Save password</button>
+          </form>
+        </div>
+      </div>
+    `;
+    if (!forced) {
+      document.getElementById("close-modal-btn").addEventListener("click", close);
+      document.getElementById("modal-backdrop").addEventListener("click", e => { if (e.target.id === "modal-backdrop") close(); });
+    }
+    const form = document.getElementById("pw-form");
+    form.addEventListener("submit", async e => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      if (fd.get("next") !== fd.get("confirm")) return toast("New passwords do not match");
+      const btn = form.querySelector("button[type=submit]");
+      btn.disabled = true;
+      try {
+        const d = await api("/auth/change-password", "POST", { current: String(fd.get("current")), next: String(fd.get("next")) });
+        localStorage.setItem(TOKEN_KEY, d.token);
+        state.user = { ...state.user, ...d.user, mustChange: false };
+        saveState();
+        close();
+        toast("Password updated");
+      } catch (err) { toast(err.message); btn.disabled = false; }
+    });
+  }
+
   function openOtpModal() {
     const root = document.getElementById("modal-root");
     const demo = appConfig.otp === "demo";
@@ -2153,6 +2198,8 @@
     });
 
     // Account, Orders, Addresses, Payments
+    const changePwBtn = document.getElementById("change-pw-btn");
+    if (changePwBtn) changePwBtn.addEventListener("click", () => openPasswordModal(false));
     const signoutBtn = document.getElementById("signout-btn");
     if (signoutBtn) {
       signoutBtn.addEventListener("click", () => {
@@ -2333,5 +2380,6 @@
     } else {
       render();
     }
+    if (state.user.loggedIn && state.user.mustChange) openPasswordModal(true);
   });
 })();

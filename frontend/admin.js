@@ -118,8 +118,8 @@
   }
 
   function customersView() {
-    return customers.length ? `<table><thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Joined</th></tr></thead><tbody>
-      ${customers.map(c => `<tr><td>${esc(c.name)}</td><td>${esc(c.phone)}</td><td>${esc(c.email || "—")}</td><td>${c.createdAt ? when(c.createdAt) : "—"}</td></tr>`).join("")}
+    return customers.length ? `<table><thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Joined</th><th></th></tr></thead><tbody>
+      ${customers.map(c => `<tr><td>${esc(c.name)}</td><td>${esc(c.phone)}</td><td>${esc(c.email || "—")}</td><td>${c.createdAt ? when(c.createdAt) : "—"}</td><td><button data-reset="${esc(c.id)}" data-name="${esc(c.name)}">Reset password</button></td></tr>`).join("")}
       </tbody></table>` : `<div class="empty">No customers yet.</div>`;
   }
 
@@ -142,6 +142,7 @@
         <div class="tabs">
           ${[["orders", "Orders"], ["tickets", "Repair tickets"], ["customers", "Customers"]].map(([k, l]) => `<button class="tab ${tab === k ? "on" : ""}" data-tab="${k}">${l}</button>`).join("")}
         </div>
+        <div id="reset-result" class="warn" style="display:none;margin-bottom:12px;background:#e3f6ec;color:#0b6b36"></div>
         <div id="view">${tab === "orders" ? ordersView() : tab === "tickets" ? ticketsView() : customersView()}</div>
       </main>`;
     wire();
@@ -173,6 +174,16 @@
       document.getElementById("view").innerHTML = ordersView(); wire2(); const nq = document.getElementById("q"); nq.focus(); nq.setSelectionRange(pos, pos);
     };
     document.querySelectorAll("[data-open]").forEach(r => r.onclick = () => { openId = openId === r.dataset.open ? null : r.dataset.open; render(); });
+    document.querySelectorAll("[data-reset]").forEach(b => b.onclick = async () => {
+      if (!confirm("Reset password for " + b.dataset.name + "?\nThey will be signed out everywhere and must set a new password after logging in with the temporary one.")) return;
+      try {
+        const r = await api("/customers/" + b.dataset.reset + "/reset-password", "POST");
+        const box = document.getElementById("reset-result");
+        box.style.display = "block";
+        box.innerHTML = `Temporary password for <b>${esc(r.customer.name)}</b> (${esc(r.customer.phone)}): <code style="font-size:18px;background:#fff;padding:2px 8px;border-radius:6px">${esc(r.tempPassword)}</code><div class="mut">Tell the customer this password. It is shown only once.</div>`;
+        box.scrollIntoView({ block: "center" });
+      } catch (e) { toast(e.message); }
+    });
     document.querySelectorAll("[data-order-status]").forEach(s => s.onchange = () => patch("/orders/" + s.dataset.orderStatus, { status: s.value, notify: notifyOn() }, "Order updated"));
     document.querySelectorAll("[data-order-pay]").forEach(s => s.onchange = () => patch("/orders/" + s.dataset.orderPay, { paymentStatus: s.value }, "Payment updated"));
     document.querySelectorAll("[data-ticket-status]").forEach(s => s.onchange = () => patch("/tickets/" + s.dataset.ticketStatus, { status: s.value, notify: notifyOn() }, "Ticket updated"));

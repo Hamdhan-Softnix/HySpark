@@ -62,6 +62,11 @@ module.exports = async function run(A, B, MOCK) {
   for (let i = 0; i < 5; i++) await call(B, "POST", "/api/auth/otp/verify", { phone: ph2, otp: "000000" });
   ok("OTP locked after 5 wrong attempts", (await call(B, "POST", "/api/auth/otp/verify", { phone: ph2, otp: c2 })).s === 401);
 
+  // ---- rate limit (server B uses the default 20/min) ----
+  let limited = false;
+  for (let i = 0; i < 30 && !limited; i++) limited = (await call(B, "POST", "/api/auth/login", { identifier: "9111111111", password: "x" })).s === 429;
+  ok("auth endpoints are rate limited", limited);
+
   console.log(`SMS tests: ${pass} passed, ${fail} failed`);
   return fail;
 };

@@ -74,8 +74,8 @@ function safeEqual(a, b) {
 }
 function b64(obj) { return Buffer.from(JSON.stringify(obj)).toString("base64url"); }
 async function sign(data) { return crypto.createHmac("sha256", await getSecret()).update(data).digest("base64url"); }
-async function makeToken(uid, role = "user") {
-  const body = b64({ uid, role, exp: Date.now() + (role === "admin" ? ADMIN_TTL_MS : TOKEN_TTL_MS) });
+async function makeToken(uid, role = "user", pv = 0) {
+  const body = b64({ uid, role, pv, exp: Date.now() + (role === "admin" ? ADMIN_TTL_MS : TOKEN_TTL_MS) });
   return `${body}.${await sign(body)}`;
 }
 async function readToken(token) {
@@ -85,17 +85,19 @@ async function readToken(token) {
   if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
   try {
     const p = JSON.parse(Buffer.from(body, "base64url").toString());
-    return p.exp > Date.now() ? { uid: p.uid, role: p.role || "user" } : null;
+    return p.exp > Date.now() ? { uid: p.uid, role: p.role || "user", pv: p.pv || 0 } : null;
   } catch (_) { return null; }
 }
 function normPhone(p) { return String(p || "").replace(/\D/g, "").slice(-10); }
 function publicUser(u) {
-  return { id: u.id, name: u.name, initials: u.initials, phone: u.phone, email: u.email, city: u.city };
+  return { id: u.id, name: u.name, initials: u.initials, phone: u.phone, email: u.email, city: u.city, mustChange: !!u.mustChange };
 }
 const bearer = req => { const h = req.headers.authorization || ""; return h.startsWith("Bearer ") ? h.slice(7) : ""; };
 async function authUser(req) {
   const t = await readToken(bearer(req));
-  return t && t.role === "user" ? store.getUser(t.uid) : null;
+  if (!t || t.role !== "user") return null;
+  const u = await store.getUser(t.uid);
+  return u && (u.pv || 0) === t.pv ? u : null; // password change/reset invalidates older sessions
 }
 async function isAdmin(req) {
   const t = await readToken(bearer(req));
@@ -111,7 +113,8 @@ const SECURITY_HEADERS = {
 
 // Naive per-IP rate limit for sensitive endpoints (best effort; resets per server instance).
 const hits = new Map();
-function rateLimited(req, limit = 20) {
+const RATE_LIMIT = Number(process.env.RATE_LIMIT) || 20; // requests per minute per IP on auth endpoints
+function rateLimited(req, limit = RATE_LIMIT) {
   const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
   const now = Date.now();
   const rec = (hits.get(ip) || []).filter(t => now - t < 60_000);
@@ -302,7 +305,7 @@ async function handleApi(req, res, pathname) {
     if (!(await store.createUser(user, phone))) {
       return send(res, 409, { error: "An account with this phone/email already exists" });
     }
-    return send(res, 201, { token: await makeToken(user.id), ...(await session(user, { state: null })) });
+    return send(res, 201, { token: await makeToken(user.id, "user", user.pv || 0), ...(await session(user, { state: null })) });
   }
 
   if (m === "POST" && pathname === "/api/auth/login") {
@@ -313,7 +316,7 @@ async function handleApi(req, res, pathname) {
     if (!user || !verifyPassword(password, user.password)) {
       return send(res, 401, { error: "Invalid phone/email or password" });
     }
-    return send(res, 200, { token: await makeToken(user.id), ...(await session(user)) });
+    return send(res, 200, { token: await makeToken(user.id, "user", user.pv || 0), ...(await session(user)) });
   }
 
   if (m === "POST" && pathname === "/api/auth/otp/send") {
@@ -360,7 +363,7 @@ async function handleApi(req, res, pathname) {
       approved = code === "4821";
     }
     if (!approved) return send(res, 401, { error: "Incorrect or expired OTP" });
-    return send(res, 200, { token: await makeToken(user.id), ...(await session(user)) });
+    return send(res, 200, { token: await makeToken(user.id, "user", user.pv || 0), ...(await session(user)) });
   }
 
   // ----- admin -----
@@ -399,6 +402,18 @@ async function handleApi(req, res, pathname) {
       return send(res, 200, { customers: users.map(u => ({ id: u.id, name: u.name, phone: u.phone, email: u.email, createdAt: u.createdAt })) });
     }
     let mm;
+    if (m === "POST" && (mm = pathname.match(/^\/api\/admin\/customers\/([\w-]+)\/reset-password$/))) {
+      const u = await store.getUser(mm[1]);
+      if (!u) return send(res, 404, { error: "Customer not found" });
+      const alphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      const temp = Array.from({ length: 8 }, () => alphabet[crypto.randomInt(alphabet.length)]).join("");
+      u.password = hashPassword(temp);
+      u.mustChange = true;
+      u.pv = (u.pv || 0) + 1; // signs the customer out everywhere
+      u.passwordResetAt = new Date().toISOString();
+      await store.updateUser(u);
+      return send(res, 200, { tempPassword: temp, customer: { name: u.name, phone: u.phone } });
+    }
     if (m === "PATCH" && (mm = pathname.match(/^\/api\/admin\/orders\/([\w-]+)$/))) {
       const order = await store.getRecord("order", mm[1]);
       if (!order) return send(res, 404, { error: "Order not found" });
@@ -441,6 +456,19 @@ async function handleApi(req, res, pathname) {
   if (!user) return send(res, 401, { error: "Not authenticated" });
 
   if (m === "GET" && pathname === "/api/me") return send(res, 200, await session(user));
+
+  if (m === "POST" && pathname === "/api/auth/change-password") {
+    if (rateLimited(req)) return send(res, 429, { error: "Too many attempts. Please wait a minute." });
+    const current = String(body.current || ""), next = String(body.next || "");
+    if (!verifyPassword(current, user.password)) return send(res, 401, { error: "Current password is incorrect" });
+    if (next.length < 6) return send(res, 400, { error: "New password must be at least 6 characters" });
+    if (next === current) return send(res, 400, { error: "New password must be different" });
+    user.password = hashPassword(next);
+    user.mustChange = false;
+    user.pv = (user.pv || 0) + 1;
+    await store.updateUser(user);
+    return send(res, 200, { token: await makeToken(user.id, "user", user.pv), user: publicUser(user) });
+  }
 
   if (m === "PUT" && pathname === "/api/state") {
     const next = {};

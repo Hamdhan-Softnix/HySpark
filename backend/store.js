@@ -36,6 +36,7 @@ function redisStore() {
       return id ? getJson("user:" + id) : null;
     },
     async getUser(id) { return getJson("user:" + id); },
+    async updateUser(user) { await cmd("SET", "user:" + user.id, JSON.stringify(user)); },
     // Returns false if phone/email already taken (atomic via SET NX).
     async createUser(user, phone) {
       if ((await cmd("SET", "idx:phone:" + phone, user.id, "NX")) !== "OK") return false;
@@ -100,6 +101,7 @@ function fileStore() {
     async findUserByPhone(phone) { return db.users.find(u => phoneOf(u) === phone) || null; },
     async findUserByEmail(email) { return db.users.find(u => u.email === email) || null; },
     async getUser(id) { return db.users.find(u => u.id === id) || null; },
+    async updateUser(user) { const i = db.users.findIndex(u => u.id === user.id); if (i >= 0) { db.users[i] = user; persist(); } },
     async createUser(user, phone) {
       if (db.users.some(u => phoneOf(u) === phone || (user.email && u.email === user.email))) return false;
       db.users.push(user); persist(); return true;

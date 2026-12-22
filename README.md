@@ -24,6 +24,7 @@ repair booking and an **admin dashboard**.
 - **OTP login:** a 6-digit OTP is sent by SMS (5-minute expiry, single use, locked after 5 wrong tries). Without any SMS provider, OTP login is hidden in production (demo code `4821` works only locally).
 - **Admin dashboard (`/admin`):** password login; summary cards, order list with search/filter, change order status & payment status,
   repair-ticket status, customer list. Customers see status changes on their *My Orders* / *Repair Tickets* pages.
+- **Forgotten passwords:** in the admin dashboard → Customers → *Reset password* issues a one-time temporary password (shown once; tell it to the customer). All of the customer's sessions are signed out, and after logging in with the temporary password they must choose a new one. Customers can also change their password from the Account page.
 - **Security:** scrypt password hashing, signed session tokens, rate-limited auth, server-side price/total calculation,
   orders & tickets can't be edited from the browser, admin token separate from customer tokens.
 
@@ -38,6 +39,7 @@ repair booking and an **admin dashboard**.
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` + `TWILIO_FROM` or `TWILIO_MESSAGING_SID` | SMS via Twilio instead (add `TWILIO_VERIFY_SID` to use Twilio Verify for OTP) |
 | `OWNER_PHONE` | 10-digit number that receives new-order / new-repair alerts |
 | `SMS_PROVIDER` | Optional: force `fast2sms` or `twilio` when both are configured |
+| `RATE_LIMIT` | Optional: auth requests per minute per IP (default 20) |
 | `JWT_SECRET` | Optional; otherwise generated and stored in the DB |
 | `OTP_DEMO=1` | Force demo OTP (code 4821) — never use in production |
 
