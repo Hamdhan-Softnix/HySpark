@@ -14,7 +14,7 @@
   const abs = u => (u && !/^(\/|https?:|data:)/.test(u) ? "/" + u : u || "");
   const setTheme = t => { document.documentElement.dataset.theme = t; try { localStorage.setItem("hyspark_owner_theme", t); } catch (_) { } };
   try { const t = localStorage.getItem("hyspark_owner_theme"); if (t) document.documentElement.dataset.theme = t; else if (matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.dataset.theme = "dark"; } catch (_) { }
-  let token = sessionStorage.getItem(TK) || "";
+  let token = localStorage.getItem(TK) || "";
   const S = { settings: null, products: [], categories: [], orders: [], tickets: [], customers: [], summary: null, meta: {} };
   const pos = { cart: [], q: "", payMode: "Cash", discount: 0, name: "", phone: "", note: "" };
 
@@ -37,7 +37,7 @@
   const stKind = s => ({ Delivered: "ok", Completed: "ok", Cancelled: "bad", "Awaiting Payment": "warn" }[s] || "pri");
 
   // ---------- auth ----------
-  function logout(silent) { token = ""; sessionStorage.removeItem(TK); renderLogin(); if (!silent) toast("Signed out"); }
+  function logout(silent) { token = ""; localStorage.removeItem(TK); renderLogin(); if (!silent) toast("Signed out"); }
   function renderLogin() {
     $("#app").innerHTML = `<div class="login"><form class="box" id="lf"><h1>HySpark Owner</h1><p>Sign in to manage your store</p>
       <label>Owner password</label><input type="password" id="lp" autocomplete="current-password" autofocus required>
@@ -48,7 +48,7 @@
         const res = await fetch("/api/admin/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: $("#lp").value }) });
         const d = await res.json();
         if (!res.ok) throw new Error(d.error || "Login failed");
-        token = d.token; sessionStorage.setItem(TK, token); boot();
+        token = d.token; localStorage.setItem(TK, token); boot();
       } catch (err) { toast(err.message, true); }
     };
   }
@@ -584,7 +584,7 @@
       e.preventDefault();
       if ($("#pw1").value !== $("#pw2").value) throw new Error("New passwords do not match");
       const d = await api("/password", "POST", { current: $("#pw0").value, next: $("#pw1").value });
-      token = d.token; sessionStorage.setItem(TK, token); e.target.reset(); toast("Password changed ");
+      token = d.token; localStorage.setItem(TK, token); e.target.reset(); toast("Password changed ");
     });
     $("#sf").onsubmit = guard(async e => {
       e.preventDefault();

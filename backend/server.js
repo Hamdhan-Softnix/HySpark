@@ -16,8 +16,8 @@ const products = require("./products");
 const { orderSms, ticketSms, ascii } = require("./messages");
 const OWNER_PHONE = process.env.OWNER_PHONE || ""; // shop owner gets an SMS for every new order / repair
 
-const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const ADMIN_TTL_MS = 12 * 60 * 60 * 1000;
+const TOKEN_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+const ADMIN_TTL_MS = 365 * 24 * 60 * 60 * 1000; // stay signed in on this device until Sign out
 
 // ---------- config (all optional; features switch on when their keys exist) ----------
 const RZP_KEY_ID = process.env.RAZORPAY_KEY_ID || "";
