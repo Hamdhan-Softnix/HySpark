@@ -280,6 +280,9 @@ async function handleApi(req, res, pathname) {
   if (m === "GET" && pathname === "/api/products") {
     return send(res, 200, { products: products.publicList(await products.loadAll(store)) }, { "Cache-Control": "no-store" });
   }
+  if (m === "GET" && pathname === "/api/deals") {
+    return send(res, 200, { deals: (await products.loadDeals(store)).filter(d => d.active !== false) }, { "Cache-Control": "no-store" });
+  }
   let pm;
   if (m === "GET" && (pm = pathname.match(/^\/api\/product-image\/([\w-]+)$/))) {
     const data = await store.getConfig("img:" + pm[1]);
@@ -488,6 +491,24 @@ async function handleApi(req, res, pathname) {
       return send(res, 200, { product: p });
     }
 
+    // --- deals ---
+    if (m === "GET" && pathname === "/api/admin/deals") return send(res, 200, { deals: await products.loadDeals(store), types: products.DEAL_TYPES });
+    if (m === "POST" && pathname === "/api/admin/deals") {
+      let d; try { d = products.buildDeal(body, null, await products.loadAll(store)); } catch (e) { return send(res, 400, { error: e.message }); }
+      const list = await products.loadDeals(store); list.unshift(d); await products.saveDeals(store, list);
+      return send(res, 201, { deal: d });
+    }
+    if ((mm = pathname.match(/^\/api\/admin\/deals\/([\w-]+)$/))) {
+      const list = await products.loadDeals(store);
+      const i = list.findIndex(x => x.id === mm[1]);
+      if (i < 0) return send(res, 404, { error: "Deal not found" });
+      if (m === "PUT") {
+        try { list[i] = products.buildDeal(body, list[i], await products.loadAll(store)); } catch (e) { return send(res, 400, { error: e.message }); }
+        await products.saveDeals(store, list); return send(res, 200, { deal: list[i] });
+      }
+      if (m === "DELETE") { list.splice(i, 1); await products.saveDeals(store, list); return send(res, 200, { ok: true }); }
+    }
+
     // --- point of sale (walk-in billing) ---
     if (m === "POST" && pathname === "/api/admin/sales") {
       const list = await products.loadAll(store);
@@ -685,7 +706,7 @@ async function handleApi(req, res, pathname) {
   if (m === "POST" && pathname === "/api/orders") {
     let priced;
     const plist = await products.loadAll(store);
-    try { priced = catalog.priceCart(body.items, plist); } catch (e) { return send(res, 400, { error: e.message }); }
+    try { priced = catalog.priceCart(body.items, plist, await products.loadDeals(store)); } catch (e) { return send(res, 400, { error: e.message }); }
     const { bankOffer, exchangeOff, total } = catalog.computeTotals(priced.subtotal, body.exchangeCredit);
     const deliveryMode = body.deliveryMode === "Delivery" ? "Delivery" : "Pickup";
     let paymentMethod = body.paymentMethod === "online" ? "online" : "store";

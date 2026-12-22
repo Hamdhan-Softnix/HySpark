@@ -116,4 +116,35 @@ async function release(store, lines) {
   await saveAll(store, list);
 }
 
-module.exports = { CATEGORIES, loadAll, saveAll, publicList, build, reserve, release, checkStock };
+// ---- deals (offers shown on the Deals page) ----
+const DEAL_TYPES = ["Price Drops", "Bank Offer"];
+async function loadDeals(store) {
+  let list = await store.getConfig("deals");
+  if (!Array.isArray(list)) {
+    list = (DATA.deals || []).map(d => ({ ...d, active: true }));
+    await store.setConfig("deals", list);
+  }
+  return list;
+}
+const saveDeals = (store, list) => store.setConfig("deals", list);
+function buildDeal(input, existing, plist) {
+  const e = existing || {};
+  const prod = plist.find(p => p.id === (input.productId ?? e.productId));
+  if (!prod) throw new Error("Choose a product for this deal");
+  const title = clip(input.title ?? e.title ?? prod.name, 80);
+  if (!title) throw new Error("Deal title is required");
+  const dealPrice = money(input.dealPrice ?? e.dealPrice), oldPrice = money(input.oldPrice ?? e.oldPrice ?? prod.price);
+  if (dealPrice < 1) throw new Error("Deal price must be at least ₹1");
+  if (oldPrice < dealPrice) throw new Error("Old price must be higher than the deal price");
+  const type = DEAL_TYPES.includes(input.type ?? e.type) ? (input.type ?? e.type) : "Price Drops";
+  return {
+    ...e, id: e.id || "deal-" + crypto.randomBytes(3).toString("hex"),
+    productId: prod.id, brand: String(prod.brand).toUpperCase(), title,
+    badge: clip(input.badge ?? e.badge ?? ("Save ₹" + (oldPrice - dealPrice).toLocaleString("en-IN")), 30),
+    badgeTone: (input.badgeTone ?? e.badgeTone) === "red" ? "red" : "green",
+    dealPrice, oldPrice, type, image: prod.imageHome,
+    active: input.active === undefined ? e.active !== false : !!input.active
+  };
+}
+
+module.exports = { DEAL_TYPES, loadDeals, saveDeals, buildDeal, CATEGORIES, loadAll, saveAll, publicList, build, reserve, release, checkStock };

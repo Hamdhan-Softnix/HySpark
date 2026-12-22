@@ -64,7 +64,7 @@
   }
 
   // ---------- shell / routing ----------
-  const NAV = [["dashboard", "📊", "Dashboard"], ["pos", "🧾", "New Sale (POS)"], ["products", "📦", "Products & Stock"], ["orders", "🛒", "Orders & Sales"], ["service", "🛠️", "Service Desk"], ["customers", "👥", "Customers"], ["reports", "📈", "Reports"], ["settings", "⚙️", "Settings"]];
+  const NAV = [["dashboard", "📊", "Dashboard"], ["pos", "🧾", "New Sale (POS)"], ["products", "📦", "Products & Stock"], ["deals", "🏷️", "Deals & Offers"], ["orders", "🛒", "Orders & Sales"], ["service", "🛠️", "Service Desk"], ["customers", "👥", "Customers"], ["reports", "📈", "Reports"], ["settings", "⚙️", "Settings"]];
   const route = () => (location.hash.replace("#", "") || "dashboard").split("?")[0];
   function renderShell() {
     $("#app").innerHTML = `<div class="shell"><aside class="side" id="side"><div class="brand">HySpark<small>Owner • Business Manager</small></div>
@@ -237,6 +237,35 @@
     for (const q of [0.85, 0.7, 0.55, 0.4]) { const d = c.toDataURL("image/webp", q); if (d.length < 600000) return d; }
     throw new Error("Image too large — try a smaller picture");
   }
+
+  // ---------- deals ----------
+  views.deals = async v => {
+    let d; try { d = await api("/deals"); } catch (e) { return toast(e.message, true); }
+    v.innerHTML = `<h2>Deals & Offers</h2><div class="bar"><span class="mut">These appear on the website's Deals page.</span><span class="sp"></span><button class="btn" id="nd">＋ Add deal</button></div>
+      <div class="card tw"><table><tr><th></th><th>Deal</th><th>Type</th><th class="r">Deal price</th><th class="r">Old price</th><th>Status</th><th></th></tr>
+      ${d.deals.map(x => `<tr><td><img class="thumb" src="${esc(x.image)}" alt="" loading="lazy"></td><td><div class="b">${esc(x.title)}</div><div class="small mut">${esc(x.badge)}</div></td><td>${esc(x.type)}</td><td class="r b">${inr(x.dealPrice)}</td><td class="r mut">${inr(x.oldPrice)}</td><td>${x.active === false ? pill("Hidden") : pill("Live", "ok")}</td>
+      <td class="r" style="white-space:nowrap"><button class="btn sec sm" data-de="${esc(x.id)}">Edit</button> <button class="btn bad sm" data-dd="${esc(x.id)}">Remove</button></td></tr>`).join("") || '<tr><td colspan="7" class="mut">No deals yet.</td></tr>'}</table></div>`;
+    const form = x => {
+      const e = x || {};
+      modal(`<h3>${x ? "Edit deal" : "Add deal"}</h3><label>Product</label><select id="d_p">${S.products.map(p => `<option value="${esc(p.id)}" data-price="${p.price}" data-name="${esc(p.name)}" ${e.productId === p.id ? "selected" : ""}>${esc(p.name)} (${inr(p.price)})</option>`).join("")}</select>
+        <label>Title</label><input id="d_t" value="${esc(e.title)}" maxlength="80">
+        <div class="row3"><div><label>Deal price (₹)</label><input id="d_dp" type="number" min="1" value="${e.dealPrice || ""}"></div><div><label>Old price (₹)</label><input id="d_op" type="number" min="1" value="${e.oldPrice || ""}"></div><div><label>Type</label><select id="d_ty">${d.types.map(t => `<option ${e.type === t ? "selected" : ""}>${t}</option>`).join("")}</select></div></div>
+        <div class="row2"><div><label>Badge text (blank = auto)</label><input id="d_b" value="${esc(e.badge)}" maxlength="30" placeholder="Save ₹5,000"></div><div><label>Badge colour</label><select id="d_c"><option value="green" ${e.badgeTone !== "red" ? "selected" : ""}>Green</option><option value="red" ${e.badgeTone === "red" ? "selected" : ""}>Red</option></select></div></div>
+        <label style="margin-top:12px"><input type="checkbox" id="d_a" style="width:auto" ${e.active !== false ? "checked" : ""}> Show on website</label>
+        <div class="bar" style="margin:16px 0 0"><button class="btn" id="d_s">Save</button><button class="btn ghost" id="d_x">Cancel</button></div>`);
+      $("#d_x").onclick = closeModal;
+      $("#d_p").onchange = () => { const o = $("#d_p").selectedOptions[0]; if (!$("#d_t").value) $("#d_t").value = o.dataset.name; if (!$("#d_op").value) $("#d_op").value = o.dataset.price; };
+      if (!x) $("#d_p").onchange();
+      $("#d_s").onclick = guard(async () => {
+        const body = { productId: $("#d_p").value, title: $("#d_t").value, dealPrice: $("#d_dp").value, oldPrice: $("#d_op").value, type: $("#d_ty").value, badge: $("#d_b").value || undefined, badgeTone: $("#d_c").value, active: $("#d_a").checked };
+        if (x) await api("/deals/" + x.id, "PUT", body); else await api("/deals", "POST", body);
+        closeModal(); toast("Deal saved ✔"); views.deals(v);
+      });
+    };
+    $("#nd").onclick = () => form();
+    $$("[data-de]").forEach(b => b.onclick = () => form(d.deals.find(x => x.id === b.dataset.de)));
+    $$("[data-dd]").forEach(b => b.onclick = guard(async () => { if (!confirm("Remove this deal?")) return; await api("/deals/" + b.dataset.dd, "DELETE"); toast("Removed"); views.deals(v); }));
+  };
 
   // ---------- orders ----------
   const of = { q: "", st: "", src: "" };

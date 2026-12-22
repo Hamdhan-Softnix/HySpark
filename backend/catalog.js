@@ -20,15 +20,15 @@ const DATA = loadData();
 const BANK_OFFER = 3000;
 const clip = (v, n) => String(v ?? "").slice(0, n);
 
-function priceCart(items, products = DATA.products) {
+function priceCart(items, products = DATA.products, deals = DATA.deals || []) {
   if (!Array.isArray(items) || !items.length) throw new Error("Your cart is empty");
   if (items.length > 20) throw new Error("Too many items in cart");
   const lines = items.map(it => {
     const key = clip(it && it.key, 200);
     const qty = Math.max(1, Math.min(10, parseInt(it && it.qty, 10) || 1));
     if (key.startsWith("deal|")) {
-      const d = (DATA.deals || []).find(x => x.id === key.slice(5));
-      if (!d) throw new Error("A deal in your cart is no longer available");
+      const d = deals.find(x => x.id === key.slice(5));
+      if (!d || d.active === false) throw new Error("A deal in your cart is no longer available");
       return { key, productId: d.productId, brand: d.brand, name: d.title, variant: d.badge, price: d.dealPrice, qty, image: d.image };
     }
     const [pid, finish, size] = key.split("|");

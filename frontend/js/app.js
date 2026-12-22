@@ -103,6 +103,10 @@
       const r = await api("/products");
       if (r && Array.isArray(r.products) && r.products.length) DATA.products = r.products;
     } catch (_) { /* keep bundled catalogue */ }
+    try {
+      const r = await api("/deals");
+      if (r && Array.isArray(r.deals)) DATA.deals = r.deals;
+    } catch (_) { /* keep bundled deals */ }
   }
 
   // Re-read orders/tickets from the server (admin may have changed their status).

@@ -41,6 +41,20 @@ module.exports = async function run(BASE) {
   ok("summary has sales & stock KPIs", sm.salesToday >= 800 && typeof sm.lowStock === "number");
   ok("delete product", (await call("DELETE", `/api/admin/products/${id}`, null, A)).s === 200 && !(await call("GET", "/api/products")).j.products.some(p => p.id === id));
 
+  // deals
+  ok("deals need admin", (await call("GET", "/api/admin/deals")).s === 401);
+  const pubP = (await call("GET", "/api/products")).j.products[0];
+  ok("deal validation", (await call("POST", "/api/admin/deals", { productId: pubP.id, dealPrice: 500, oldPrice: 100 }, A)).s === 400);
+  const dl = await call("POST", "/api/admin/deals", { productId: pubP.id, dealPrice: 1234, oldPrice: pubP.price + 1000, type: "Bank Offer" }, A);
+  const did = dl.j.deal && dl.j.deal.id;
+  ok("deal created & public", dl.s === 201 && (await call("GET", "/api/deals")).j.deals.some(d => d.id === did));
+  const dord = await call("POST", "/api/orders", { items: [{ key: "deal|" + did, qty: 1 }], paymentMethod: "store" }, su.j.token);
+  const dadm = dord.j.order && (await call("GET", "/api/admin/orders", null, A)).j.orders.find(o => o.id === dord.j.order.ref);
+  ok("deal price used at checkout", dord.s === 201 && dadm.items[0].price === 1234, JSON.stringify(dord.j));
+  await call("PUT", "/api/admin/deals/" + did, { active: false }, A);
+  ok("hidden deal not public / not orderable", !(await call("GET", "/api/deals")).j.deals.some(d => d.id === did) && (await call("POST", "/api/orders", { items: [{ key: "deal|" + did, qty: 1 }], paymentMethod: "store" }, su.j.token)).s === 400);
+  ok("deal removed", (await call("DELETE", "/api/admin/deals/" + did, null, A)).s === 200);
+
   // settings + service slots
   const st = await call("PUT", "/api/admin/settings", { slotCapacity: 1, gstin: "33abcde1234f1z5" }, A);
   ok("settings saved", st.s === 200 && st.j.settings.slotCapacity === 1 && st.j.settings.gstin === "33ABCDE1234F1Z5");
