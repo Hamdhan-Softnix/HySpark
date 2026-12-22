@@ -8,3 +8,5 @@ backend/data/
 
 .vercel
 .vercel/
+
+.env*
