@@ -74,6 +74,7 @@ function build(input, existing) {
     finishes, storages,
     specs: Array.isArray(e.specs) ? e.specs : [],
     stock,
+    cost: input.cost === undefined ? e.cost : (money(input.cost) || undefined),
     lowStockAt: Math.max(0, parseInt(input.lowStockAt ?? e.lowStockAt, 10) || 0) || undefined,
     active: input.active === undefined ? e.active !== false : !!input.active,
     trending: input.trending === undefined ? !!e.trending : !!input.trending,

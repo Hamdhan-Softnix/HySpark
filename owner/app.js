@@ -235,6 +235,7 @@
       <label>Short description</label><input id="f_sub" value="${esc(e.subtitle)}" maxlength="100">
       <div class="row2"><div><label>Variants (e.g. 128GB=15999, 256GB=17999)</label><input id="f_sto" value="${esc(sto)}"></div><div><label>Colours (comma separated)</label><input id="f_fin" value="${esc(fin)}"></div></div>
       <div class="row3"><div><label>Badge</label><input id="f_badge" value="${esc(e.badge || "New")}" maxlength="24"></div><div><label>Low-stock alert at</label><input id="f_low" type="number" min="0" value="${e.lowStockAt || ""}" placeholder="${S.settings.lowStock}"></div><div><label>Rating text</label><input id="f_rate" value="${esc(e.rating || "New")}" maxlength="20"></div></div>
+      <div class="row3"><div><label>Cost price (₹, for profit)</label><input id="f_cost" type="number" min="0" value="${e.cost || ""}" placeholder="auto from purchases"></div><div></div><div></div></div>
       <label>Product image (PNG/JPG/WebP)</label><div style="display:flex;gap:12px;align-items:center"><img id="f_prev" class="thumb" style="width:70px;height:70px" src="${esc(e.imageHome || "")}" ${e.imageHome ? "" : "hidden"} alt=""><input type="file" id="f_img" accept="image/png,image/jpeg,image/webp"></div>
       <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:12px"><label style="margin:0"><input type="checkbox" id="f_act" style="width:auto" ${e.active !== false ? "checked" : ""}> Show on website</label><label style="margin:0"><input type="checkbox" id="f_5g" style="width:auto" ${e.is5g ? "checked" : ""}> 5G (mobiles)</label><label style="margin:0"><input type="checkbox" id="f_tr" style="width:auto" ${e.trending ? "checked" : ""}> Trending</label></div>
       <div class="bar" style="margin:18px 0 0"><button class="btn" id="f_save">Save</button><button class="btn ghost" id="f_cancel">Cancel</button></div>`);
@@ -246,6 +247,7 @@
       const finishes = $("#f_fin").value.split(",").map(x => x.trim()).filter(Boolean).map((l, i) => ({ label: l, fullName: l, color: ["#1a1b23", "#c9cbd6", "#4f46e5", "#0f9d58", "#e69500", "#d93025"][i % 6] }));
       const body = { name: $("#f_name").value, brand: $("#f_brand").value, category: $("#f_cat").value, price: $("#f_price").value, stock: $("#f_stock").value === "" ? null : $("#f_stock").value,
         subtitle: $("#f_sub").value, badge: $("#f_badge").value, lowStockAt: $("#f_low").value, rating: $("#f_rate").value, active: $("#f_act").checked, is5g: $("#f_5g").checked, trending: $("#f_tr").checked };
+      if ($("#f_cost").value !== "") body.cost = $("#f_cost").value;
       if (storages.length) body.storages = storages; else body.storages = [];
       if (finishes.length) body.finishes = finishes; else body.finishes = [];
       if (isNew && !imgData) body.image = "/assets/placeholder.svg";
@@ -461,8 +463,20 @@
       const byProd = grp((o, l) => l.name, l => l.price * l.qty);
       const pay = {}; list.forEach(o => { const k = o.payMode || (o.paymentMethod === "online" ? "Online" : "Pay at store"); pay[k] = (pay[k] || 0) + o.total; });
       const byDay = {}; list.forEach(o => { const d = dayOf(o.createdAt); byDay[d] = (byDay[d] || 0) + o.total; });
+      const cost = {}; S.products.forEach(p => { cost[p.id] = p.cost || 0; });
+      let cogs = 0, noCost = 0;
+      list.forEach(o => (o.items || []).forEach(l => { const c = cost[l.productId]; if (c) cogs += c * l.qty; else noCost++; }));
+      const expR = S.expenses.filter(x => x.date >= rp.from && x.date <= rp.to).reduce((t, x) => t + x.amount, 0);
+      const purR = S.purchases.filter(x => !x.cancelled && x.date >= rp.from && x.date <= rp.to).reduce((t, x) => t + x.total, 0);
+      const gross = total - cogs, net = gross - expR;
       const t2 = rows => rows.length ? `<table>${rows.map(([k, t]) => `<tr><td>${esc(k)}</td><td class="r mut">${t.q} pcs</td><td class="r b">${inr(t.a)}</td></tr>`).join("")}</table>` : `<p class="mut">No data.</p>`;
       $("#rb").innerHTML = `<div class="grid g4"><div class="card kpi"><div class="l">Revenue</div><div class="v">${inr(total)}</div></div><div class="card kpi"><div class="l">Orders</div><div class="v">${list.length}</div></div><div class="card kpi"><div class="l">Avg. bill</div><div class="v">${inr(list.length ? total / list.length : 0)}</div></div><div class="card kpi"><div class="l">Discounts given</div><div class="v">${inr(disc)}</div></div></div>
+        <h3 style="margin:18px 0 10px">Profit & loss</h3>
+        <div class="grid g4"><div class="gk gk-green"><div class="l">GROSS PROFIT</div><div class="v">${inr(gross)}</div><div class="s">Revenue ${inr(total)} − cost of goods ${inr(cogs)}</div></div>
+        <div class="gk gk-red"><div class="l">EXPENSES</div><div class="v">${inr(expR)}</div><div class="s">in selected dates</div></div>
+        <div class="gk ${net >= 0 ? "gk-purple" : "gk-orange"}"><div class="l">NET ${net >= 0 ? "PROFIT" : "LOSS"}</div><div class="v">${inr(Math.abs(net))}</div><div class="s">Gross profit − expenses</div></div>
+        <div class="card kpi"><div class="l">Purchases (stock bought)</div><div class="v">${inr(purR)}</div><div class="s">not deducted above</div></div></div>
+        ${noCost ? `<p class="hint" style="margin-top:10px">${noCost} sold item line(s) have no cost price, so their cost is counted as ₹0 and profit looks higher. Add a purchase bill or set "Cost price" in the product to fix it.</p>` : ""}
         <div class="grid g2" style="margin-top:14px"><div class="card"><h3>By category</h3>${t2(byCat)}</div><div class="card"><h3>By product</h3>${t2(byProd.slice(0, 15))}</div>
         <div class="card"><h3>By payment mode</h3><table>${Object.entries(pay).map(([k, a]) => `<tr><td>${esc(k)}</td><td class="r b">${inr(a)}</td></tr>`).join("") || "<tr><td class='mut'>No data</td></tr>"}</table></div>
         <div class="card"><h3>By day</h3><table>${Object.entries(byDay).sort().reverse().map(([k, a]) => `<tr><td>${esc(k)}</td><td class="r b">${inr(a)}</td></tr>`).join("") || "<tr><td class='mut'>No data</td></tr>"}</table></div></div>

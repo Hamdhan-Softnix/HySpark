@@ -78,6 +78,12 @@ module.exports = async function run(BASE) {
   ok("summary has expenses/payables", sm2.expensesTotal >= 1500 && sm2.payables === 0);
   ok("expense removed", (await call("DELETE", "/api/admin/expenses/" + ex.j.expense.id, null, A)).s === 200);
 
+  // cost price survives edits that don't mention it
+  const cp = (await call("POST", "/api/admin/products", { name: "Cost Test", brand: "T", category: "Cable", price: 300, cost: 120, image: "/assets/placeholder.svg" }, A)).j.product;
+  ok("cost stored", cp.cost === 120);
+  ok("cost kept on price edit", (await call("PUT", "/api/admin/products/" + cp.id, { price: 350 }, A)).j.product.cost === 120);
+  await call("DELETE", "/api/admin/products/" + cp.id, null, A);
+
   // settings + service slots
   const st = await call("PUT", "/api/admin/settings", { slotCapacity: 1, gstin: "33abcde1234f1z5" }, A);
   ok("settings saved", st.s === 200 && st.j.settings.slotCapacity === 1 && st.j.settings.gstin === "33ABCDE1234F1Z5");
