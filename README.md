@@ -1,25 +1,37 @@
-# HySpark Mobiles
+# HySpark Mobiles — Sales & Service (Ramanathapuram)
 
-- `frontend/` – static web app (HTML/CSS/JS)
-- `backend/server.js` – Node.js server (no dependencies): serves the frontend + REST API
-  (`/api/auth/signup`, `/api/auth/login`, `/api/auth/otp`, `/api/me`, `/api/state`)
+Full-stack web app: mobile store catalogue, cart & orders, exchange, repair booking, accounts.
+
+**Live:** https://hyspark.vercel.app
+
+## Structure
+| Path | What |
+|---|---|
+| `frontend/` | Static single-page app (HTML/CSS/vanilla JS, hash routing) |
+| `backend/server.js` | Dependency-free Node HTTP server: static files + REST API |
+| `backend/store.js` | Storage layer: Upstash Redis (REST) in production, JSON file locally |
+| `build-vercel.js` | Builds `.vercel/output` (static + `/api` function) for Vercel |
+| `tests/e2e.js` | End-to-end smoke test (jsdom) against a running server |
+
+## API
+`POST /api/auth/signup` · `POST /api/auth/login` · `POST /api/auth/otp` (demo: any 4-digit OTP) ·
+`GET /api/me` · `PUT /api/state` (cart, orders, repair tickets, addresses, payment methods) · `GET /api/health`
+
+Passwords are hashed with scrypt; sessions are signed 30-day tokens; auth endpoints are rate-limited.
 
 ## Run locally
 ```
-npm start        # http://localhost:3000
+npm start                     # http://localhost:3000 (data in backend/data/db.json)
+npm install && npm run test:e2e   # in another terminal, with the server running
 ```
-Env vars: `PORT`, `JWT_SECRET`, `DATA_DIR` (where `db.json` is stored).
 
-## Deploy (Render)
-Blueprint in `render.yaml` – New → Blueprint → select this repo. Note: free-tier disk is ephemeral;
-attach a persistent disk and set `DATA_DIR` for permanent data.
+## Environment variables
+| Var | Purpose |
+|---|---|
+| `KV_REST_API_URL`, `KV_REST_API_TOKEN` (or `UPSTASH_REDIS_REST_URL`/`_TOKEN`) | Upstash Redis. Without them a local file is used (not persistent on Vercel). |
+| `JWT_SECRET` | Optional; otherwise a random secret is generated and stored in the DB. |
+| `PORT`, `DATA_DIR` | Local server port / file-DB directory. |
 
-## Deploy (Vercel)
-`npm run build:vercel` generates `.vercel/output` (static frontend + `/api` function), then `vercel deploy --prebuilt`.
-Set `JWT_SECRET` in project env vars. Note: Vercel functions have no persistent disk; use a hosted DB for permanent data.
-
-## Database (Upstash Redis)
-Set `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` (Vercel Marketplace's `KV_REST_API_URL` / `KV_REST_API_TOKEN` also work).
-Without them the server falls back to a local JSON file (dev only). `JWT_SECRET` is optional – if unset a random secret is stored in the DB.
-
-_Auto-deploys from `main` via Vercel (Build: `npm run build:vercel`)._
+## Deployment
+Vercel project is connected to this repo; every push to `main` deploys to production
+(`vercel.json`: build `npm run build:vercel`, Build Output API). Add the Upstash env vars in Project → Settings → Environment Variables.

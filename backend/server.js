@@ -51,9 +51,27 @@ function publicUser(u) {
 }
 
 // ---------- http helpers ----------
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "strict-origin-when-cross-origin"
+};
+
+// Naive per-IP rate limit for auth endpoints (best effort; resets per server instance).
+const hits = new Map();
+function rateLimited(req) {
+  const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+  const now = Date.now();
+  const rec = (hits.get(ip) || []).filter(t => now - t < 60_000);
+  rec.push(now);
+  hits.set(ip, rec);
+  if (hits.size > 5000) hits.clear();
+  return rec.length > 20;
+}
+
 function send(res, status, body, headers = {}) {
   const data = typeof body === "string" ? body : JSON.stringify(body);
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", ...headers });
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", ...SECURITY_HEADERS, ...headers });
   res.end(data);
 }
 function readBody(req) {
@@ -87,6 +105,10 @@ async function handleApi(req, res, pathname) {
   let body = {};
   if (m === "POST" || m === "PUT") {
     try { body = await readBody(req); } catch (_) { return send(res, 400, { error: "Invalid JSON body" }); }
+  }
+
+  if (m === "POST" && pathname.startsWith("/api/auth/") && rateLimited(req)) {
+    return send(res, 429, { error: "Too many attempts. Please wait a minute and try again." });
   }
 
   if (m === "POST" && pathname === "/api/auth/signup") {
@@ -167,6 +189,7 @@ function serveStatic(req, res, pathname) {
     const ext = path.extname(file).toLowerCase();
     res.writeHead(200, {
       "Content-Type": MIME[ext] || "application/octet-stream",
+      ...SECURITY_HEADERS,
       "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=3600"
     });
     res.end(data);

@@ -73,7 +73,14 @@
     const base = clone(DATA.initialState);
     const fresh = data.state
       ? data.state
-      : { cart: [], orders: [], repairTickets: [] }; // brand-new account: no demo data
+      : {
+        cart: [], orders: [], repairTickets: [],
+        addresses: base.addresses.filter(a => a.type === "store").map(a => ({ ...a, isDefault: true })),
+        paymentMethods: [
+          { id: "pay-upi", type: "upi", title: "UPI / QR at Store", subtitle: "Pay via any UPI app", status: "Default", isDefault: true },
+          { id: "pay-card", type: "card", title: "Card / EMI at Store", subtitle: "Credit & debit cards accepted", status: "Eligible", isDefault: false }
+        ]
+      }; // brand-new account: no demo data
     state = {
       ...base,
       ...fresh,
@@ -133,7 +140,7 @@
     repairModel: "Apple iPhone 16 Pro / 15",
     repairServiceId: "screen",
     repairMode: "Store Visit",
-    repairDate: "2026-12-15",
+    repairDate: isoDate(new Date()),
     repairQuickDateIdx: 0,
     repairTimeSlot: "10:30 AM",
     showLoginPassword: false,
@@ -143,6 +150,14 @@
   function allProducts() {
     return [...DATA.products, ...(state.customProducts || [])];
   }
+
+  const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  const DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+  function isoDate(d) {
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+  function addDays(n) { const d = new Date(); d.setDate(d.getDate() + n); return d; }
+  function longDate(d) { return String(d.getDate()).padStart(2, "0") + " " + MONTHS[d.getMonth()] + " " + d.getFullYear(); }
 
   function formatINR(num) {
     return "₹" + Number(num || 0).toLocaleString("en-IN");
@@ -879,12 +894,14 @@
     const activeService = DATA.repairServices.find(s => s.id === ui.repairServiceId) || DATA.repairServices[0];
     const matchedBrand = Object.keys(DATA.repairBrands).find(b => DATA.repairBrands[b].modelLabel === ui.repairModel) || "Apple";
     const price = getServicePrice(matchedBrand, activeService);
-    const quickDates = [
-      { top: "Today", sub: "15 Dec", iso: "2026-12-15" },
-      { top: "Tom", sub: "16 Dec", iso: "2026-12-16" },
-      { top: "Thu", sub: "17 Dec", iso: "2026-12-17" },
-      { top: "Fri", sub: "18 Dec", iso: "2026-12-18" }
-    ];
+    const quickDates = [0, 1, 2, 3].map(n => {
+      const d = addDays(n);
+      return {
+        top: n === 0 ? "Today" : n === 1 ? "Tom" : DAYS[d.getDay()],
+        sub: d.getDate() + " " + MONTHS[d.getMonth()],
+        iso: isoDate(d)
+      };
+    });
     const timeSlots = ["10:30 AM", "1:00 PM", "4:30 PM", "6:30 PM"];
 
     return `
@@ -1666,6 +1683,11 @@
     const app = document.getElementById("app");
     if (!app) return;
 
+    // Route guards (run before rendering so protected pages never flash)
+    const PROTECTED_ROUTES = ["account", "orders", "repair-tickets", "saved-addresses", "emi-payments", "cart"];
+    if (state.user.loggedIn && (route === "login" || route === "signup")) { navigate("home"); return; }
+    if (!state.user.loggedIn && PROTECTED_ROUTES.includes(route)) { navigate("login"); return; }
+
     let html = "";
     switch (route) {
       case "home": html = renderHome(); break;
@@ -1692,6 +1714,7 @@
   }
 
   function bindEvents() {
+    const { route } = getRoute();
     // Search input
     const searchEl = document.getElementById("global-search-input");
     if (searchEl) {
@@ -1880,7 +1903,7 @@
         e.preventDefault();
         const srv = DATA.repairServices.find(s => s.id === ui.serviceId) || DATA.repairServices[0];
         const price = getServicePrice(ui.serviceBrand, srv);
-        const ticketNo = "#HS-" + Math.floor(4900 + Math.random() * 900);
+        const ticketNo = "#HS-" + String(Date.now()).slice(-6);
         state.repairTickets.unshift({
           id: ticketNo,
           status: "In Progress",
@@ -1932,7 +1955,7 @@
         const srv = DATA.repairServices.find(s => s.id === ui.repairServiceId) || DATA.repairServices[0];
         const brand = Object.keys(DATA.repairBrands).find(b => DATA.repairBrands[b].modelLabel === ui.repairModel) || "Apple";
         const price = getServicePrice(brand, srv);
-        const ticketNo = "#HS-" + Math.floor(5000 + Math.random() * 900);
+        const ticketNo = "#HS-" + String(Date.now()).slice(-6);
         state.repairTickets.unshift({
           id: ticketNo,
           status: "In Progress",
@@ -1996,10 +2019,10 @@
         const first = state.cart[0];
         const subtotal = state.cart.reduce((s, i) => s + i.price * i.qty, 0);
         const total = Math.max(0, subtotal - 3000 - (state.exchangeCredit || 0));
-        const orderId = "#HS-" + Math.floor(9100 + Math.random() * 800);
+        const orderId = "#HS-" + String(Date.now()).slice(-6);
         state.orders.unshift({
           id: orderId,
-          date: "Placed 19 Dec 2026",
+          date: "Placed " + longDate(new Date()),
           status: state.deliveryMode === "Pickup" ? "Ready for Pickup" : "Out for Delivery",
           statusFilter: "Active",
           tone: "red",
