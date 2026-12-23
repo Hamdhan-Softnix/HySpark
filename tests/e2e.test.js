@@ -90,6 +90,11 @@ module.exports = async function run(BASE, RZP_SECRET) {
   await go("cart");
   check("Buy did not touch the cart", d.querySelectorAll(".cart-item-card").length === cartBefore);
 
+  // --- Service card "Book" books the slot directly ---
+  await go("service");
+  d.querySelector("[data-select-srv]").click(); await sleep(1500);
+  check("service Book books directly", w.location.hash === "#repair-tickets");
+
   // --- Repair booking goes through server ---
   await go("book-repair");
   submit(d.getElementById("full-repair-form")); await sleep(1200);

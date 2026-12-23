@@ -2084,7 +2084,15 @@
     document.querySelectorAll("[data-select-srv]").forEach(btn => {
       btn.addEventListener("click", () => {
         ui.serviceId = btn.dataset.selectSrv;
-        render();
+        if (state.user.loggedIn && state.user.name && state.user.phone) {
+          btn.disabled = true; btn.textContent = "Booking...";
+          bookTicket({ serviceId: ui.serviceId, brand: ui.serviceBrand, quick: true }, t => `Slot booked! Ticket ${t.id} created.`)
+            .then(() => { if (getRoute().route === "service") render(); });
+        } else {
+          render();
+          toast("Please check your name and mobile number, then tap Confirm Repair Slot");
+          const f = document.getElementById("quick-service-form"); if (f) f.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
       });
     });
     async function bookTicket(payload, message) {
