@@ -294,3 +294,25 @@ a.stat:hover{border-color:var(--pri)}
 @media(max-width:860px){.g2x{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}}
 .navsep{height:1px;background:#e5eaee;margin:8px 10px}
 [data-theme=dark] .navsep{background:#1e293b}
+
+/* ===== one consistent KPI + page rhythm (all pages) ===== */
+.gk,.stat{background:var(--card)!important;color:var(--ink)!important;border:1px solid var(--line);border-top:3px solid var(--pri);border-radius:var(--r);padding:14px 18px;min-height:0;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.stat{display:flex;flex-direction:column}
+.stat .n{order:2;font-size:25px;font-weight:700;letter-spacing:-.02em;margin:6px 0 3px;line-height:1.15}
+.stat>.t:nth-child(2){order:1;font-size:11.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--mut);margin:0;white-space:normal}
+.stat>.t:nth-child(3){order:3;font-size:12.5px;color:var(--mut);margin:0}
+.stat.ok{border-top-color:#0f766e}.stat.bad{border-top-color:#dc2626}.stat.warn{border-top-color:#d97706}.stat.pri{border-top-color:#4f46e5}
+.stat.ok .n,.stat.bad .n,.stat.warn .n,.stat.pri .n{color:var(--ink)}
+.grid.g4,.stats,.g4x{gap:14px;margin-bottom:16px}
+.stats{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+.grid.g2,.g2x,.grid.g3{gap:16px}
+#vbody>.card+.card,#vbody>.grid+.card,#vbody>.stats+.card,#vbody>.stats+.grid{margin-top:16px}
+/* light mode: stat tiles use the same gradient look as the other KPI cards */
+html:not([data-theme=dark]) .gk,html:not([data-theme=dark]) .stat{border:0!important;color:#fff!important;padding:16px 20px}
+html:not([data-theme=dark]) .stat{background:linear-gradient(135deg,#047857,#10b981)!important}
+html:not([data-theme=dark]) .stat.bad{background:linear-gradient(135deg,#be123c,#e11d48)!important}
+html:not([data-theme=dark]) .stat.warn{background:linear-gradient(135deg,#ea580c,#f59e0b)!important}
+html:not([data-theme=dark]) .stat.pri{background:linear-gradient(135deg,#5b21b6,#7c3aed)!important}
+html:not([data-theme=dark]) .gk .l,html:not([data-theme=dark]) .gk .v,html:not([data-theme=dark]) .gk .s,html:not([data-theme=dark]) .stat .n,html:not([data-theme=dark]) .stat .t{color:#fff!important}
+html:not([data-theme=dark]) .gk .l,html:not([data-theme=dark]) .stat>.t:nth-child(2){opacity:.92}
+html:not([data-theme=dark]) .gk .s,html:not([data-theme=dark]) .stat>.t:nth-child(3){opacity:.9}
