@@ -1182,7 +1182,7 @@ async function handleApi(req, res, pathname) {
 const MIME = {
   ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8",
   ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml", ".jpg": "image/jpeg",
-  ".ico": "image/x-icon", ".svg": "image/svg+xml", ".webp": "image/webp"
+  ".ico": "image/x-icon", ".svg": "image/svg+xml", ".webp": "image/webp", ".webmanifest": "application/manifest+json"
 };
 function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname);
