@@ -155,8 +155,9 @@ function readRaw(req) {
 
 // ---------- domain helpers ----------
 const ORDER_STATUSES = ["Awaiting Payment", "Confirmed", "Ready for Pickup", "Out for Delivery", "Delivered", "Cancelled"];
-const TICKET_STATUSES = ["Checked In", "In Progress", "Ready", "Completed", "Cancelled"];
-const TICKET_STAGE = { "Checked In": 1, "In Progress": 2, "Ready": 3, "Completed": 3, "Cancelled": 0 };
+const TICKET_STATUSES = ["Waiting", "Accepted", "In Progress", "Ready", "Completed", "Rejected", "Cancelled", "Checked In"]; // "Checked In" = legacy (same as Accepted)
+const TICKET_STAGE = { "Waiting": 1, "Accepted": 1, "Checked In": 1, "In Progress": 2, "Ready": 3, "Completed": 3, "Rejected": 0, "Cancelled": 0 };
+const TICKET_CLOSED = ["Completed", "Cancelled", "Rejected"];
 
 function newId() { return "HS-" + crypto.randomBytes(4).toString("hex").slice(0, 6).toUpperCase(); }
 function istDate(iso) {
@@ -190,7 +191,7 @@ function clientOrder(o) {
   };
 }
 function clientTicket(t) {
-  const active = !["Completed", "Cancelled"].includes(t.status);
+  const active = !TICKET_CLOSED.includes(t.status);
   return {
     id: "#" + t.id, ref: t.id, status: t.status, active, title: t.title, subtitle: t.subtitle,
     price: t.price, stage: TICKET_STAGE[t.status] || 1,
@@ -265,7 +266,7 @@ async function getSettings() {
 }
 async function slotFull(date, slot, settings) {
   const all = await store.listRecords("ticket", undefined, 2000);
-  return all.filter(t => t.date === date && t.slot === slot && t.status !== "Cancelled").length >= settings.slotCapacity;
+  return all.filter(t => t.date === date && t.slot === slot && !["Cancelled", "Rejected"].includes(t.status)).length >= settings.slotCapacity;
 }
 
 // ---------- API ----------
@@ -946,7 +947,8 @@ async function handleApi(req, res, pathname) {
         salesMonth: earning.filter(o => istDate(o.createdAt).slice(3) === month).reduce((s, o) => s + o.total, 0),
         pendingPayment: orders.filter(o => o.status === "Awaiting Payment").length,
         activeOrders: orders.filter(o => !["Delivered", "Cancelled"].includes(o.status)).length,
-        activeTickets: tickets.filter(t => !["Completed", "Cancelled"].includes(t.status)).length,
+        activeTickets: tickets.filter(t => !TICKET_CLOSED.includes(t.status)).length,
+        waitingTickets: tickets.filter(t => t.status === "Waiting").length,
         customers: users.length, byStatus, smsEnabled: sms.enabled, ownerAlerts: !!OWNER_PHONE,
         payables: ((await store.getConfig("purchases")) || []).filter(x => !x.cancelled).reduce((t, x) => t + x.total - x.paid, 0) + ((await store.getConfig("expenses")) || []).filter(x => (x.status || "Approved") === "Approved" && x.paid === false).reduce((t, x) => t + x.amount, 0),
         expensesTotal: ((await store.getConfig("expenses")) || []).filter(x => (x.status || "Approved") === "Approved").reduce((t, x) => t + x.amount, 0),
@@ -993,7 +995,7 @@ async function handleApi(req, res, pathname) {
         title: `${brand}${model ? " " + model : ""} — ${catalog.DATA.repairServices.find(s => s.id === body.serviceId).name}`,
         subtitle: `${String(body.mode || "Store Visit").slice(0, 20)} • ${date} at ${slot}`,
         price, date, slot, notes: String(body.notes || "").slice(0, 300),
-        status: "Checked In", createdAt: new Date().toISOString(),
+        status: "Accepted", createdAt: new Date().toISOString(),
         history: [{ at: new Date().toISOString(), event: "Booked at service desk" }]
       };
       while (!(await store.createRecord("ticket", ticket))) ticket.id = newId();
@@ -1002,7 +1004,7 @@ async function handleApi(req, res, pathname) {
     }
     if (m === "GET" && pathname === "/api/admin/slots") {
       const date = new URL(req.url, "http://x").searchParams.get("date") || "";
-      const all = (await store.listRecords("ticket", undefined, 2000)).filter(t => t.date === date && t.status !== "Cancelled");
+      const all = (await store.listRecords("ticket", undefined, 2000)).filter(t => t.date === date && !["Cancelled", "Rejected"].includes(t.status));
       return send(res, 200, { date, capacity: settings.slotCapacity, slots: settings.slots.map(s => ({ slot: s, booked: all.filter(t => t.slot === s).length })) });
     }
 
@@ -1161,7 +1163,7 @@ async function handleApi(req, res, pathname) {
     if (date && slot && (await slotFull(date, slot, settings))) return send(res, 409, { error: "That time slot is full. Please pick another slot." });
     const ticket = {
       id: newId(), userId: user.id, source: "online", customer: { name: user.name, phone: user.phone },
-      ...q, date, slot, status: "Checked In", createdAt: new Date().toISOString(),
+      ...q, date, slot, status: "Waiting", createdAt: new Date().toISOString(),
       history: [{ at: new Date().toISOString(), event: "Ticket created" }]
     };
     while (!(await store.createRecord("ticket", ticket))) ticket.id = newId();

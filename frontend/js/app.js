@@ -1416,7 +1416,7 @@
               </div>
               ${t.active ? `
                 <div class="tracker-steps">
-                  <div class="tracker-step ${t.stage >= 1 ? (t.stage === 1 ? "current" : "done") : "pending"}">1. Checked In</div>
+                  <div class="tracker-step ${t.stage >= 1 ? (t.stage === 1 ? "current" : "done") : "pending"}">1. ${t.status === "Waiting" ? "Waiting for approval" : t.status === "Rejected" ? "Not accepted" : "Accepted"}</div>
                   <div class="tracker-step ${t.stage === 2 ? "current" : (t.stage > 2 ? "done" : "pending")}">2. Repairing</div>
                   <div class="tracker-step ${t.stage >= 3 ? "done" : "pending"}">3. Ready</div>
                 </div>

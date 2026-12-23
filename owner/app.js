@@ -723,8 +723,17 @@
   views.service = async v => {
     try { sd.board = await api("/slots?date=" + sd.date); } catch (e) { return toast(e.message, true); }
     const b = sd.board, day = S.tickets.filter(t => t.date === sd.date && t.status !== "Cancelled");
-    const open = S.tickets.filter(t => !["Completed", "Cancelled"].includes(t.status));
-    v.innerHTML = `<h2>Service Desk — book a service slot</h2>
+    const open = S.tickets.filter(t => !["Completed", "Cancelled", "Rejected"].includes(t.status));
+    const cnt = st => S.tickets.filter(t => st.includes(t.status)).length, waiting = S.tickets.filter(t => t.status === "Waiting");
+    v.innerHTML = `<div class="stats">
+        <div class="stat warn" data-jump="wait"><div class="n">${cnt(["Waiting"])}</div><div class="t">Waiting for you</div></div>
+        <div class="stat ok"><div class="n">${cnt(["Accepted", "Checked In"])}</div><div class="t">Accepted</div></div>
+        <div class="stat pri"><div class="n">${cnt(["In Progress"])}</div><div class="t">In service</div></div>
+        <div class="stat"><div class="n">${cnt(["Ready"])}</div><div class="t">Ready</div></div>
+        <div class="stat"><div class="n">${cnt(["Completed"])}</div><div class="t">Completed</div></div>
+        <div class="stat bad"><div class="n">${cnt(["Rejected", "Cancelled"])}</div><div class="t">Rejected</div></div></div>
+      ${waiting.length ? `<div class="card" id="waitbox" style="border-left:4px solid #d97706"><h3>New bookings waiting for your answer (${waiting.length})</h3>${tickTable(waiting)}</div>` : ""}
+      <h2>Service Desk — book a service slot</h2>
       <div class="grid g2"><div class="card"><h3>1. Pick date & time</h3><label>Date</label><input type="date" id="sdd" value="${esc(sd.date)}" min="${isoDate(new Date())}">
         <label>Time slot</label><div class="slots">${b.slots.map(s => { const full = s.booked >= b.capacity; return `<button type="button" class="slot ${full ? "full" : ""} ${sd.slot === s.slot ? "on" : ""}" data-slot="${esc(s.slot)}" ${full ? "disabled" : ""}><div class="t">${esc(s.slot)}</div><div class="small mut">${s.booked}/${b.capacity} booked ${full ? "• FULL" : ""}</div><div class="meter"><i style="width:${Math.min(100, s.booked / b.capacity * 100)}%;${full ? "background:var(--bad)" : ""}"></i></div></button>`; }).join("")}</div></div>
         <div class="card"><h3>2. Customer & device</h3><form id="sdf">
@@ -734,7 +743,8 @@
           <label>Notes</label><input id="s_no" maxlength="300" placeholder="Problem details, accessories left…">
           <button class="btn" style="margin-top:16px;width:100%">Book slot</button></form></div></div>
       <div class="card" style="margin-top:16px"><h3>Bookings on ${esc(sd.date)} (${day.length})</h3>${tickTable(day)}</div>
-      <div class="card" style="margin-top:16px"><h3>All open service jobs (${open.length})</h3>${tickTable(open)}</div>`;
+      <div class="card" style="margin-top:16px"><h3>All open service jobs (${open.length})</h3>${tickTable(open)}</div>
+      <div class="card" style="margin-top:16px"><h3>Finished & rejected</h3>${tickTable(S.tickets.filter(t => ["Completed", "Cancelled", "Rejected"].includes(t.status)).slice(0, 30))}</div>`;
     $("#sdd").onchange = e => { sd.date = e.target.value || sd.date; sd.slot = ""; views.service(v); };
     $$("[data-slot]").forEach(b2 => b2.onclick = () => { sd.slot = b2.dataset.slot; $$("[data-slot]").forEach(x => x.classList.toggle("on", x === b2)); });
     $("#sdf").onsubmit = guard(async e => {
@@ -743,11 +753,17 @@
       sd.slot = ""; toast("Slot booked "); await loadAll(); views.service(v);
     });
     $$("[data-ts]").forEach(s => s.onchange = guard(async () => { await api("/tickets/" + s.dataset.ts, "PATCH", { status: s.value }); toast("Status updated"); await loadAll(); views.service(v); }));
+    $$("[data-tn]").forEach(b3 => b3.onclick = guard(async () => { await api("/tickets/" + b3.dataset.tn, "PATCH", { status: b3.dataset.to }); toast(b3.dataset.to === "Rejected" ? "Booking rejected" : "Updated to " + b3.dataset.to); await loadAll(); views.service(v); }));
+    const jw = document.querySelector("[data-jump=wait]"); if (jw) jw.style.cursor = "pointer", jw.onclick = () => { const w = $("#waitbox"); if (w) w.scrollIntoView({ behavior: "smooth" }); };
   };
+  const TSTAT = { "Waiting": ["warn", "Waiting"], "Accepted": ["ok", "Accepted"], "Checked In": ["ok", "Accepted"], "In Progress": ["pri", "In service"], "Ready": ["ok", "Ready"], "Completed": ["", "Completed"], "Rejected": ["bad", "Rejected"], "Cancelled": ["bad", "Cancelled"] };
+  const TNEXT = { "Waiting": [["Accepted", "Accept", ""], ["Rejected", "Reject", "bad"]], "Accepted": [["In Progress", "Start service", ""]], "Checked In": [["In Progress", "Start service", ""]], "In Progress": [["Ready", "Mark ready", ""]], "Ready": [["Completed", "Complete", ""]] };
   function tickTable(list) {
     if (!list.length) return `<p class="mut">Nothing here.</p>`;
-    return `<div class="tw"><table><tr><th>Job</th><th>Customer</th><th>Slot</th><th class="r">Price</th><th>Status</th></tr>${list.map(t => `<tr><td class="b">${esc(t.title)}<div class="small mut">#${esc(t.id)} • ${t.source === "walkin" ? "Service desk" : "Website"}</div></td><td>${esc(t.customer?.name)}<div class="small mut">${esc(t.customer?.phone)}</div></td><td class="small">${esc(t.date || "—")}<br>${esc(t.slot || "")}</td><td class="r">${inr(t.price)}</td>
-      <td><select data-ts="${esc(t.id)}">${S.ticketStatuses.map(s => `<option ${t.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></td></tr>`).join("")}</table></div>`;
+    return `<div class="tw"><table><tr><th>Job</th><th>Customer</th><th>Slot</th><th class="r">Price</th><th>Status</th><th>Action</th></tr>${list.map(t => `<tr><td class="b">${esc(t.title)}<div class="small mut">#${esc(t.id)} • ${t.source === "walkin" ? "Service desk" : "Website"}</div></td><td>${esc(t.customer?.name)}<div class="small mut">${esc(t.customer?.phone)}</div></td><td class="small">${esc(t.date || "—")}<br>${esc(t.slot || "")}</td><td class="r">${inr(t.price)}</td>
+      <td><span class="pill ${(TSTAT[t.status] || [""])[0]}">${esc((TSTAT[t.status] || [0, t.status])[1])}</span></td>
+      <td>${(TNEXT[t.status] || []).map(([to, lb, cl]) => `<button class="btn ${cl === "bad" ? "bad" : ""} sm" data-tn="${esc(t.id)}" data-to="${to}">${lb}</button>`).join(" ")}
+        <select data-ts="${esc(t.id)}" title="Change status" style="width:auto;margin-left:4px">${S.ticketStatuses.filter(s => s !== "Checked In").map(s => `<option ${(t.status === s || (t.status === "Checked In" && s === "Accepted")) ? "selected" : ""} value="${s}">${(TSTAT[s] || [0, s])[1]}</option>`).join("")}</select></td></tr>`).join("")}</table></div>`;
   }
 
   // ---------- customers ----------

@@ -18,6 +18,9 @@ const orderSms = {
 const ticketSms = {
   created: t => ascii(`HySpark: Repair ticket #${t.id} booked (${t.title}). Estimate Rs.${t.price}. We will keep you posted.`),
   status: (t, st) => ({
+    "Waiting": `HySpark: Repair #${t.id} is waiting for shop approval.`,
+    "Accepted": `HySpark: Your repair slot #${t.id} is ACCEPTED${t.date ? " for " + t.date + (t.slot ? " " + t.slot : "") : ""}. See you at HySpark Mobiles.`,
+    "Rejected": `HySpark: Sorry, repair slot #${t.id} could not be accepted. Call ${STORE_PHONE} to pick another time.`,
     "Checked In": `HySpark: Repair #${t.id} is checked in at our lab.`,
     "In Progress": `HySpark: Repair #${t.id} is in progress.`,
     "Ready": `HySpark: Repair #${t.id} is READY. Please collect your phone from HySpark Mobiles. Call ${STORE_PHONE}.`,

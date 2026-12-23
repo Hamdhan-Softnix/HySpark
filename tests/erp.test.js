@@ -190,6 +190,17 @@ module.exports = async function run(BASE) {
   const ct = await call("POST", "/api/tickets", { serviceId: sid, brand: br, date: tm, slot }, su.j.token);
   ok("customer booking respects capacity", ct.s === 409, JSON.stringify(ct.j));
   await call("PUT", "/api/admin/settings", { slotCapacity: 4 }, A);
+  // booking approval flow: Waiting -> Accepted -> In Progress -> Ready -> Completed, Rejected frees the slot
+  ok("desk booking starts Accepted", t1.j.ticket.status === "Accepted");
+  const wt = await call("POST", "/api/tickets", { serviceId: sid, brand: br, date: tm, slot }, su.j.token);
+  ok("website booking starts Waiting", wt.s === 201 && wt.j.ticket.status === "Waiting", JSON.stringify(wt.j));
+  const wref = wt.j.ticket.ref, tkt = async st => (await call("PATCH", "/api/admin/tickets/" + wref, { status: st }, A));
+  ok("accept", (await tkt("Accepted")).j.ticket.status === "Accepted");
+  ok("customer sees Accepted", (await call("GET", "/api/me", null, su.j.token)).j.tickets.some(t => t.ref === wref && t.status === "Accepted"));
+  for (const st of ["In Progress", "Ready", "Completed"]) ok("status " + st, (await tkt(st)).s === 200);
+  const wt2 = await call("POST", "/api/tickets", { serviceId: sid, brand: br }, su.j.token);
+  ok("reject booking", (await call("PATCH", "/api/admin/tickets/" + wt2.j.ticket.ref, { status: "Rejected" }, A)).j.ticket.status === "Rejected");
+  ok("rejected not active for customer", (await call("GET", "/api/me", null, su.j.token)).j.tickets.find(t => t.ref === wt2.j.ticket.ref).active === false);
 
   // owner password change
   const A2 = (await call("POST", "/api/admin/login", { password: "adminpw12" })).j.token;
