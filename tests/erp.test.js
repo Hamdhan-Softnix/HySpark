@@ -87,7 +87,7 @@ module.exports = async function run(BASE) {
   // settings + service slots
   const st = await call("PUT", "/api/admin/settings", { slotCapacity: 1, gstin: "33abcde1234f1z5" }, A);
   ok("settings saved", st.s === 200 && st.j.settings.slotCapacity === 1 && st.j.settings.gstin === "33ABCDE1234F1Z5");
-  const tm = new Date(Date.now() + 864e5 * 2).toISOString().slice(0, 10), slot = st.j.settings.slots[0];
+  const tm = new Date(Date.now() + 864e5 * 40).toISOString().slice(0, 10), slot = st.j.settings.slots[0];
   const book = b => call("POST", "/api/admin/tickets", { date: tm, slot, customerName: "Desk Cust", phone: "9876543210", brand: "Apple", serviceId: "screen", model: "iPhone 12", ...b }, A);
   const svc = (await call("GET", "/api/admin/tickets", null, A)).j;
   const sid = svc.services[0].id, br = svc.brands[0];
