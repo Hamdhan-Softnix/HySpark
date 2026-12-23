@@ -292,3 +292,5 @@ a.stat:hover{border-color:var(--pri)}
 [data-theme=dark] .notice{background:#3a2a12;color:#fbbf24}
 @media(max-width:1100px){.stats{grid-template-columns:repeat(4,1fr)}}
 @media(max-width:860px){.g2x{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}}
+.navsep{height:1px;background:#e5eaee;margin:8px 10px}
+[data-theme=dark] .navsep{background:#1e293b}

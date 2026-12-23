@@ -129,7 +129,7 @@
   const route = () => (location.hash.replace("#", "") || "dashboard").split("?")[0];
   function renderShell() {
     $("#app").innerHTML = `<div class="shell"><aside class="side" id="side"><div class="brand">HySpark<small>Owner • Business Manager</small></div>
-      ${NAV.map(([h, items]) => (h ? `<div class="navh">${h}</div>` : "") + items.map(([k, i, l, rs]) => `<a data-r="${k}" data-rs="${rs.join(",")}" href="#${k}"><span class="ic">${ICONS[i]}</span>${l}</a>`).join("")).join("")}<div class="grow"></div>
+      ${NAV.map(([h, items]) => (h ? `<div class="navsep"></div>` : "") + items.map(([k, i, l, rs]) => `<a data-r="${k}" data-rs="${rs.join(",")}" href="#${k}"><span class="ic">${ICONS[i]}</span>${l}</a>`).join("")).join("")}<div class="grow"></div>
       <a href="/" target="_blank" rel="noopener"><span class="ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/></svg></span>View website</a><button class="out" id="lo">Sign out</button></aside>
       <div class="mainwrap"><header class="top"><button class="menu-btn" id="mb" aria-label="Menu">☰</button><input id="gs" class="gsearch" placeholder="Search products…"><span class="sp"></span><button class="themebtn" id="tb" title="Dark / light mode" aria-label="Toggle dark mode"></button><span class="who" title="Signed in as owner">Owner</span></header><main><div id="view"></div></main></div></div>`;
     $("#gs").onkeydown = e => { if (e.key !== "Enter") return; const q = e.target.value.trim(); if (!q) return; pf.q = q; of.q = ""; location.hash = "products"; if (route() === "products") show(); };
