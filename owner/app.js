@@ -88,7 +88,7 @@
     [null, [["dashboard", "home", "Home", ["dashboard"]], ["pos", "bill", "New Sale", ["pos"]], ["orders", "cart", "Orders", ["orders"]], ["service", "wrench", "Service Bookings", ["service"]]]],
     ["SHOP", [["products", "box", "Products & Stock", ["products"]], ["deals", "tag", "Offers", ["deals"]], ["customers", "users", "Customers", ["customers"]]]],
     ["BUYING", [["purchase", "inbox", "Purchases & Suppliers", ["purchase", "parties"]]]],
-    ["TEAM", [["hr", "team", "HR & Payroll", ["hr", "attendance", "payroll"]], ["attreport", "calendar", "Attendance & Leave", ["attreport", "leave", "balance"]]]],
+    ["TEAM", [["hr", "team", "HR & Payroll", ["hr", "attendance", "payroll"]], ["attreport", "calendar", "Attendance & Leave", ["attreport", "leave", "balance", "shifts"]]]],
     ["MONEY", [["expenses", "wallet", "Expenses", ["expenses"]], ["accounting", "chart", "Profit & Reports", ["accounting", "transaction", "reports"]]]],
     [null, [["settings", "gear", "Settings", ["settings"]]]]
   ];
@@ -111,13 +111,14 @@
     payroll: ["Payroll", "Monthly salary calculated from attendance. Pay salary and give advances here."],
     attreport: ["Attendance & Leave", "Who is in today, monthly attendance report and leave overview."],
     leave: ["Leave Requests", "Approve or reject leave. Approved leave is marked in attendance automatically."],
+    shifts: ["Shift Scheduling", "Set shift timings and each employee's weekly roster."],
     balance: ["Leave Balance", "Yearly leave allowed and used by each employee."],
     settings: ["Settings", "Your password, shop details and service time slots."]
   };
   const HRTABS = [["hr", "Employees"], ["attendance", "Attendance"], ["payroll", "Payroll"]];
-  const LVTABS = [["attreport", "Overview"], ["leave", "Leave Requests"], ["balance", "Leave Balance"]];
+  const LVTABS = [["attreport", "Overview"], ["leave", "Leave Requests"], ["balance", "Leave Balance"], ["shifts", "Shifts"]];
   const TABS = {
-    attreport: LVTABS, leave: LVTABS, balance: LVTABS,
+    attreport: LVTABS, leave: LVTABS, balance: LVTABS, shifts: LVTABS,
     hr: HRTABS, attendance: HRTABS, payroll: HRTABS,
     purchase: [["purchase", "Purchases"], ["parties", "Suppliers"]], parties: [["purchase", "Purchases"], ["parties", "Suppliers"]],
     accounting: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]], transaction: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]], reports: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]]
@@ -477,10 +478,10 @@
     const act = d.employees.filter(e => e.active !== false);
     const day = d.attendance[hs.date] || {};
     const [y, mo] = month.split("-").map(Number), nd = new Date(y, mo, 0).getDate();
-    const L = { Present: "P", Half: "H", Leave: "L", Absent: "A" };
+    const L = { Present: "P", Late: "T", Half: "H", Leave: "L", Absent: "A" };
     v.innerHTML = `<div class="bar"><label style="margin:0">Date</label><input type="date" id="ad" value="${esc(hs.date)}" max="${isoDate(new Date())}"><span class="sp"></span><button class="btn sec" id="allp">Mark all present</button></div>
-      ${act.length ? `<div class="card"><table><tr><th>Employee</th><th>Attendance for ${esc(hs.date)}</th></tr>${act.map(e => `<tr><td class="b">${esc(e.name)}<div class="small mut">${esc(e.role)}</div></td><td><div class="seg">${["Present", "Half", "Leave", "Absent"].map(s => `<button class="segb ${day[e.id] === s ? "on " + s : ""}" data-a="${esc(e.id)}" data-s="${s}">${s === "Half" ? "Half day" : s === "Leave" ? "Paid leave" : s}</button>`).join("")}</div></td></tr>`).join("")}</table>
-      <p class="small mut" style="margin:12px 0 0">Present = full pay, Half day = half pay, Paid leave = full pay, Absent = no pay. Tap again to clear.</p></div>
+      ${act.length ? `<div class="card"><table><tr><th>Employee</th><th>Attendance for ${esc(hs.date)}</th></tr>${act.map(e => `<tr><td class="b">${esc(e.name)}<div class="small mut">${esc(e.role)}</div></td><td><div class="seg">${["Present", "Late", "Half", "Leave", "Absent"].map(s => `<button class="segb ${day[e.id] === s ? "on " + s : ""}" data-a="${esc(e.id)}" data-s="${s}">${s === "Half" ? "Half day" : s === "Leave" ? "Paid leave" : s === "Late" ? "Came late" : s}</button>`).join("")}</div></td></tr>`).join("")}</table>
+      <p class="small mut" style="margin:12px 0 0">Present = full pay, Came late = full pay (shown as late), Half day = half pay, Paid leave = full pay, Absent = no pay. Tap again to clear.</p></div>
       <div class="card" style="margin-top:18px"><h3>${esc(monthName(month))} — attendance sheet</h3><div class="tw"><table class="sheet"><tr><th>Employee</th>${[...Array(nd)].map((_, i) => `<th class="r">${i + 1}</th>`).join("")}</tr>
       ${act.map(e => `<tr><td class="b" style="white-space:nowrap">${esc(e.name)}</td>${[...Array(nd)].map((_, i) => { const k = `${month}-${String(i + 1).padStart(2, "0")}`, s = (d.attendance[k] || {})[e.id]; return `<td class="r"><span class="dayc ${s || ""}">${s ? L[s] : ""}</span></td>`; }).join("")}</tr>`).join("")}</table></div></div>` : '<div class="card"><p class="mut">No active employees. Add staff in the Employees tab first.</p></div>'}`;
     $("#ad").onchange = e => { if (e.target.value) { hs.date = e.target.value; views.attendance(v); } };
@@ -539,8 +540,8 @@
 
   views.attreport = async v => {
     const today = isoDate(new Date()), month = hs.month || today.slice(0, 7);
-    let d, lv;
-    try { [d, lv] = await Promise.all([hrq(month), lvq(month.slice(0, 4))]); } catch (e) { return toast(e.message, true); }
+    let d, lv, sh;
+    try { [d, lv, sh] = await Promise.all([hrq(month), lvq(month.slice(0, 4)), api("/shifts")]); } catch (e) { return toast(e.message, true); }
     const act = d.employees.filter(e => e.active !== false);
     let td = d.attendance[today];
     if (month !== today.slice(0, 7)) { try { td = (await hrq(today.slice(0, 7))).attendance[today]; } catch (_) { } }
@@ -551,23 +552,55 @@
     const [y, mo] = month.split("-").map(Number), nd = new Date(y, mo, 0).getDate();
     const elapsed = month === today.slice(0, 7) ? +today.slice(8) : month < today.slice(0, 7) ? nd : 0;
     const rows = act.map(e => {
-      const r = { present: 0, half: 0, leave: 0, absent: 0 };
-      Object.entries(d.attendance).forEach(([day, marks]) => { if (day > today) return; const m = marks[e.id]; if (m === "Present") r.present++; else if (m === "Half") r.half++; else if (m === "Leave") r.leave++; else if (m === "Absent") r.absent++; });
+      const r = { present: 0, late: 0, half: 0, leave: 0, absent: 0 };
+      Object.entries(d.attendance).forEach(([day, marks]) => { if (day > today) return; const m = marks[e.id]; if (m === "Present") r.present++; else if (m === "Late") { r.present++; r.late++; } else if (m === "Half") r.half++; else if (m === "Leave") r.leave++; else if (m === "Absent") r.absent++; });
       const worked = r.present + r.half * 0.5 + r.leave, marked = r.present + r.half + r.leave + r.absent;
-      return { name: e.name, role: e.role, present: r.present, half: r.half, leave: r.leave, absent: r.absent, unmarked: Math.max(0, elapsed - marked), pct: elapsed ? Math.min(100, Math.round(worked / elapsed * 100)) : 0 };
+      return { name: e.name, role: e.role, present: r.present, late: r.late, half: r.half, leave: r.leave, absent: r.absent, unmarked: Math.max(0, elapsed - marked), pct: elapsed ? Math.min(100, Math.round(worked / elapsed * 100)) : 0 };
     });
-    v.innerHTML = `<div class="grid g4" style="margin-bottom:6px"><div class="gk gk-green"><span class="gki">${ICONS.users}</span><div class="l">PRESENT TODAY</div><div class="v">${cnt("Present") + cnt("Half")}</div><div class="s">${cnt("Half")} on half day</div></div>
-      <div class="gk gk-purple"><span class="gki">${ICONS.tag}</span><div class="l">ON LEAVE TODAY</div><div class="v">${cnt("Leave")}</div><div class="s">paid leave</div></div>
-      <div class="gk gk-red"><span class="gki">${ICONS.wrench}</span><div class="l">ABSENT TODAY</div><div class="v">${cnt("Absent")}</div><div class="s">${act.length} active staff</div></div>
-      <div class="gk gk-orange"><span class="gki">${ICONS.inbox}</span><div class="l">NOT MARKED YET</div><div class="v">${unmarked}</div><div class="s"><a href="#attendance" style="color:#fff;text-decoration:underline">Mark today's attendance</a></div></div></div>
-      ${pending.length ? `<div class="start" style="margin-top:14px;border-left-color:#f59e0b"><b>${pending.length} leave request(s) waiting for your decision</b> <a class="btn sm" href="#leave" style="margin-left:10px">Review</a></div>` : ""}
+    v.innerHTML = `<div class="grid g4x" style="margin-bottom:18px">
+      <div class="gk gk-purple"><span class="gki">${ICONS.users}</span><div class="l">TOTAL EMPLOYEES</div><div class="v">${act.length}</div><div class="s">active staff</div></div>
+      <div class="gk gk-green"><span class="gki">${ICONS.users}</span><div class="l">PRESENT TODAY</div><div class="v">${cnt("Present") + cnt("Late")}</div><div class="s">${cnt("Late")} came late</div></div>
+      <div class="gk gk-red"><span class="gki">${ICONS.wrench}</span><div class="l">ABSENT TODAY</div><div class="v">${cnt("Absent")}</div><div class="s">no pay</div></div>
+      <div class="gk gk-orange"><span class="gki">${ICONS.calendar}</span><div class="l">LATE ARRIVALS</div><div class="v">${cnt("Late")}</div><div class="s">today</div></div>
+      <div class="gk gk-purple"><span class="gki">${ICONS.tag}</span><div class="l">ON LEAVE</div><div class="v">${cnt("Leave")}</div><div class="s">paid leave today</div></div>
+      <div class="gk gk-green"><span class="gki">${ICONS.bill}</span><div class="l">HALF DAY</div><div class="v">${cnt("Half")}</div><div class="s">today</div></div>
+      <div class="gk gk-orange"><span class="gki">${ICONS.inbox}</span><div class="l">NOT MARKED YET</div><div class="v">${unmarked}</div><div class="s"><a href="#attendance" style="color:#fff;text-decoration:underline">Mark today's attendance</a></div></div>
+      <div class="gk ${pending.length ? "gk-red" : "gk-green"}"><span class="gki">${ICONS.inbox}</span><div class="l">PENDING LEAVE REQUESTS</div><div class="v">${pending.length}</div><div class="s"><a href="#leave" style="color:#fff;text-decoration:underline">${pending.length ? "Review now" : "All clear"}</a></div></div></div>
       <div class="grid g2" style="margin-top:18px"><div class="card"><h3>Upcoming &amp; current leaves</h3>${upcoming.length ? upcoming.map(l => `<div class="srow"><div class="grow"><div class="b">${esc(l.empName)}</div><div class="small mut">${esc(l.type)} leave &middot; ${l.days} day(s)</div></div><div class="r small"><b>${esc(l.from)}</b>${l.to !== l.from ? "<br>to " + esc(l.to) : ""}</div></div>`).join("") : '<p class="mut" style="padding:14px 0;text-align:center">No approved leaves coming up.</p>'}<a class="more" href="#leave">All leave requests →</a></div>
-      <div class="card"><h3>How to read this</h3><p class="small mut" style="margin:0 0 8px">Attendance % = (present days + half days x 0.5 + paid leave) out of the days passed in the month.</p><p class="small mut" style="margin:0">Approved leaves are marked in attendance automatically: Casual and Sick leave count as paid leave, Unpaid leave counts as absent.</p></div></div>
+      <div class="card"><h3>Today's shifts</h3>${(() => { const w = new Date().getDay(); return act.length ? act.map(e => { const saved = (sh.roster[e.id] || {})[w], sn = saved !== undefined ? saved : (w === 0 ? "" : (sh.shifts.find(q => q.name === "Full day") || sh.shifts[0]).name); const x = sh.shifts.find(q => q.name === sn); return `<div class="srow"><div class="grow"><div class="b">${esc(e.name)}</div></div><div class="r small">${x ? `<b>${esc(x.name)}</b> ${esc(x.start)} - ${esc(x.end)}` : pill("Off / not set")}</div></div>`; }).join("") : '<p class="mut">No employees.</p>'; })()}<a class="more" href="#shifts">Shift scheduling →</a></div></div>
       <div class="card" style="margin-top:18px"><div class="bar" style="margin-bottom:10px"><h3 style="margin:0">Monthly report</h3><span class="sp"></span><input type="month" id="rm" value="${esc(month)}"><button class="btn ghost" id="rc">Export CSV</button></div>
-      <div class="tw"><table><tr><th>Employee</th><th class="r">Present</th><th class="r">Half day</th><th class="r">Paid leave</th><th class="r">Absent</th><th class="r">Not marked</th><th class="r">Attendance</th></tr>
-      ${rows.map(r => `<tr><td class="b">${esc(r.name)}<div class="small mut">${esc(r.role)}</div></td><td class="r">${r.present}</td><td class="r">${r.half}</td><td class="r">${r.leave}</td><td class="r">${r.absent}</td><td class="r">${r.unmarked ? pill(String(r.unmarked), "warn") : 0}</td><td class="r b">${r.pct}%</td></tr>`).join("") || '<tr><td colspan="7" class="mut">No active employees yet. Add staff in HR &amp; Payroll.</td></tr>'}</table></div></div>`;
+      <div class="tw"><table><tr><th>Employee</th><th class="r">Present</th><th class="r">Late</th><th class="r">Half day</th><th class="r">Paid leave</th><th class="r">Absent</th><th class="r">Not marked</th><th class="r">Attendance</th></tr>
+      ${rows.map(r => `<tr><td class="b">${esc(r.name)}<div class="small mut">${esc(r.role)}</div></td><td class="r">${r.present}</td><td class="r">${r.late || 0}</td><td class="r">${r.half}</td><td class="r">${r.leave}</td><td class="r">${r.absent}</td><td class="r">${r.unmarked ? pill(String(r.unmarked), "warn") : 0}</td><td class="r b">${r.pct}%</td></tr>`).join("") || '<tr><td colspan="8" class="mut">No active employees yet. Add staff in HR &amp; Payroll.</td></tr>'}</table></div></div>`;
     $("#rm").onchange = e => { if (e.target.value) { hs.month = e.target.value; views.attreport(v); } };
-    $("#rc").onclick = () => csv(`attendance-${month}.csv`, [["Employee", "Role", "Present", "Half day", "Paid leave", "Absent", "Not marked", "Attendance %"], ...rows.map(r => [r.name, r.role, r.present, r.half, r.leave, r.absent, r.unmarked, r.pct])]);
+    $("#rc").onclick = () => csv(`attendance-${month}.csv`, [["Employee", "Role", "Present", "Late", "Half day", "Paid leave", "Absent", "Not marked", "Attendance %"], ...rows.map(r => [r.name, r.role, r.present, r.late, r.half, r.leave, r.absent, r.unmarked, r.pct])]);
+  };
+
+  views.shifts = async v => {
+    let d, hd; try { [d, hd] = await Promise.all([api("/shifts"), hrq(isoDate(new Date()).slice(0, 7))]); } catch (e) { return toast(e.message, true); }
+    const act = hd.employees.filter(e => e.active !== false);
+    const DAYS = [["Mon", 1], ["Tue", 2], ["Wed", 3], ["Thu", 4], ["Fri", 5], ["Sat", 6], ["Sun", 0]];
+    let shifts = d.shifts.map(x => ({ ...x }));
+    const roster = {};
+    act.forEach(e => { roster[e.id] = {}; DAYS.forEach(([, k]) => { const saved = (d.roster[e.id] || {})[k]; roster[e.id][k] = saved !== undefined ? saved : (k === 0 ? "" : (shifts.find(s => s.name === "Full day") || shifts[0]).name); }); });
+    const draw = () => {
+      v.innerHTML = `<div class="grid g2"><div class="card"><h3>Shift timings</h3><table>${shifts.map((s, i) => `<tr><td><input data-sn="${i}" value="${esc(s.name)}" maxlength="30" placeholder="Shift name"></td><td style="width:120px"><input type="time" data-ss="${i}" value="${esc(s.start)}"></td><td style="width:120px"><input type="time" data-se="${i}" value="${esc(s.end)}"></td><td class="r"><button class="btn bad sm" data-sx="${i}">Remove</button></td></tr>`).join("")}</table>
+        <button class="btn sec sm" id="sa" style="margin-top:10px">+ Add shift</button><p class="small mut" style="margin:10px 0 0">Example: Morning 09:00 to 17:00. Leave a day as "Off" in the roster for weekly off.</p></div>
+        <div class="card"><h3>Today's roster</h3>${(() => { const wd = new Date().getDay(); return act.length ? act.map(e => { const sn = roster[e.id][wd], sh = shifts.find(x => x.name === sn); return `<div class="srow"><div class="grow"><div class="b">${esc(e.name)}</div><div class="small mut">${esc(e.role)}</div></div><div class="r small">${sh ? `<b>${esc(sh.name)}</b><br>${esc(sh.start)} - ${esc(sh.end)}` : pill("Off")}</div></div>`; }).join("") : '<p class="mut">No active employees.</p>'; })()}</div></div>
+        <div class="card tw" style="margin-top:18px"><h3>Weekly roster</h3>${act.length ? `<table><tr><th>Employee</th>${DAYS.map(([n]) => `<th>${n}</th>`).join("")}</tr>${act.map(e => `<tr><td class="b" style="white-space:nowrap">${esc(e.name)}</td>${DAYS.map(([, k]) => `<td><select data-r="${esc(e.id)}" data-k="${k}"><option value="">Off</option>${shifts.filter(s => s.name).map(s => `<option ${roster[e.id][k] === s.name ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></td>`).join("")}</tr>`).join("")}</table>` : '<p class="mut">Add employees in HR &amp; Payroll first.</p>'}
+        <div class="bar" style="margin:16px 0 0"><button class="btn" id="ssv">Save shifts &amp; roster</button></div></div>`;
+      $$("[data-sn]").forEach(i => i.oninput = () => { shifts[+i.dataset.sn].name = i.value; });
+      $$("[data-ss]").forEach(i => i.onchange = () => { shifts[+i.dataset.ss].start = i.value; });
+      $$("[data-se]").forEach(i => i.onchange = () => { shifts[+i.dataset.se].end = i.value; });
+      $$("[data-r]").forEach(s => s.onchange = () => { roster[s.dataset.r][s.dataset.k] = s.value; });
+      $$("[data-sx]").forEach(b => b.onclick = () => { if (shifts.length > 1) { shifts.splice(+b.dataset.sx, 1); draw(); } else toast("Keep at least one shift", true); });
+      $("#sa").onclick = () => { shifts.push({ name: "", start: "09:00", end: "18:00" }); draw(); };
+      $("#ssv").onclick = guard(async () => {
+        const names = new Set(shifts.map(s => s.name));
+        const clean = {}; act.forEach(e => { clean[e.id] = {}; DAYS.forEach(([, k]) => { clean[e.id][k] = names.has(roster[e.id][k]) ? roster[e.id][k] : ""; }); });
+        await api("/shifts", "PUT", { shifts, roster: clean }); toast("Shifts and roster saved"); views.shifts(v);
+      });
+    };
+    draw();
   };
 
   views.leave = async v => {

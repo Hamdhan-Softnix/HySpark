@@ -142,6 +142,21 @@ module.exports = async function run(BASE) {
   await call("DELETE", "/api/admin/leaves/" + l1.j.leave.id, null, A);
   await call("DELETE", "/api/admin/employees/" + le.id, null, A);
 
+  // late status + shifts
+  const le2 = (await call("POST", "/api/admin/employees", { name: "Shift Tester", salary: 31000 }, A)).j.employee;
+  await call("PUT", "/api/admin/attendance", { date: "2026-02-02", marks: { [le2.id]: "Late" } }, A);
+  await call("PUT", "/api/admin/attendance", { date: "2026-02-03", marks: { [le2.id]: "Present" } }, A);
+  const lrow = (await call("GET", "/api/admin/hr?month=2026-02", null, A)).j.payroll.find(r => r.empId === le2.id);
+  ok("late counts as a paid present day", lrow.present === 2 && lrow.late === 1 && lrow.payable === 2, JSON.stringify(lrow));
+  const sh0 = (await call("GET", "/api/admin/shifts", null, A)).j;
+  ok("default shifts provided", sh0.shifts.length >= 2);
+  ok("shift needs valid times", (await call("PUT", "/api/admin/shifts", { shifts: [{ name: "X", start: "9am", end: "17:00" }], roster: {} }, A)).s === 400);
+  ok("duplicate shift names rejected", (await call("PUT", "/api/admin/shifts", { shifts: [{ name: "A", start: "09:00", end: "17:00" }, { name: "a", start: "10:00", end: "18:00" }], roster: {} }, A)).s === 400);
+  ok("roster unknown shift rejected", (await call("PUT", "/api/admin/shifts", { shifts: sh0.shifts, roster: { [le2.id]: { 1: "Nope" } } }, A)).s === 400);
+  const shs = await call("PUT", "/api/admin/shifts", { shifts: sh0.shifts, roster: { [le2.id]: { 1: sh0.shifts[0].name, 0: "" } } }, A);
+  ok("shifts and roster saved", shs.s === 200 && (await call("GET", "/api/admin/shifts", null, A)).j.roster[le2.id][1] === sh0.shifts[0].name);
+  await call("DELETE", "/api/admin/employees/" + le2.id, null, A);
+
   // settings + service slots
   const st = await call("PUT", "/api/admin/settings", { slotCapacity: 1, gstin: "33abcde1234f1z5" }, A);
   ok("settings saved", st.s === 200 && st.j.settings.slotCapacity === 1 && st.j.settings.gstin === "33ABCDE1234F1Z5");

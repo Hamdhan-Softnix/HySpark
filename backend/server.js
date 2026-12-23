@@ -598,23 +598,23 @@ async function handleApi(req, res, pathname) {
     }
 
     // --- HR & payroll: employees, attendance, advances, salary ---
-    const ATT = ["Present", "Half", "Leave", "Absent"];
+    const ATT = ["Present", "Late", "Half", "Leave", "Absent"];
     const isMonth = x => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(x || ""));
     const todayStr = () => new Date().toISOString().slice(0, 10);
     const MODES = ["Cash", "UPI", "Card", "Bank"];
     const calcPay = (emp, month, att, advs, pays) => {
       const [y, mo] = month.split("-").map(Number);
       const days = new Date(y, mo, 0).getDate();
-      let present = 0, half = 0, leave = 0, absent = 0;
+      let present = 0, half = 0, leave = 0, absent = 0, late = 0;
       for (let d = 1; d <= days; d++) {
         const key = `${month}-${String(d).padStart(2, "0")}`;
         const v = (att[key] || {})[emp.id];
-        if (v === "Present") present++; else if (v === "Half") half++; else if (v === "Leave") leave++; else if (v === "Absent") absent++;
+        if (v === "Present" || v === "Late") { present++; if (v === "Late") late++; } else if (v === "Half") half++; else if (v === "Leave") leave++; else if (v === "Absent") absent++;
       }
       const payable = present + half * 0.5 + leave;
       const gross = Math.round((emp.salary / days) * payable);
       const advances = advs.filter(a => a.empId === emp.id).reduce((t, a) => t + a.amount, 0);
-      return { days, present, half, leave, absent, payable, gross, advances, net: Math.max(0, gross - advances), payment: pays.find(p => p.empId === emp.id) || null };
+      return { days, present, late, half, leave, absent, payable, gross, advances, net: Math.max(0, gross - advances), payment: pays.find(p => p.empId === emp.id) || null };
     };
     if (m === "GET" && pathname === "/api/admin/hr") {
       const q = new URL(req.url, "http://x").searchParams;
@@ -825,6 +825,33 @@ async function handleApi(req, res, pathname) {
         await store.setConfig("leaves", leaves.filter(x => x.id !== l.id));
         return send(res, 200, { ok: true });
       }
+    }
+
+    // --- shift scheduling ---
+    const DEFAULT_SHIFTS = [{ name: "Morning", start: "09:00", end: "17:00" }, { name: "Evening", start: "13:00", end: "21:00" }, { name: "Full day", start: "09:00", end: "21:00" }];
+    if (m === "GET" && pathname === "/api/admin/shifts") {
+      const c = (await store.getConfig("shifts")) || {};
+      return send(res, 200, { shifts: c.shifts || DEFAULT_SHIFTS, roster: c.roster || {} });
+    }
+    if (m === "PUT" && pathname === "/api/admin/shifts") {
+      const shifts = (Array.isArray(body.shifts) ? body.shifts : []).slice(0, 10).map(x => ({ name: String(x.name || "").trim().slice(0, 30), start: String(x.start || ""), end: String(x.end || "") }));
+      if (!shifts.length) return send(res, 400, { error: "Add at least one shift" });
+      if (shifts.some(x => !x.name || !/^([01]\d|2[0-3]):[0-5]\d$/.test(x.start) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(x.end))) return send(res, 400, { error: "Every shift needs a name and valid start and end times" });
+      if (new Set(shifts.map(x => x.name.toLowerCase())).size !== shifts.length) return send(res, 400, { error: "Shift names must be different" });
+      const emps = (await store.getConfig("employees")) || [];
+      const roster = {};
+      for (const [eid, days] of Object.entries(body.roster || {})) {
+        if (!emps.some(e => e.id === eid)) continue;
+        roster[eid] = {};
+        for (let d = 0; d < 7; d++) {
+          const v = (days || {})[d];
+          if (v === "" || v === undefined || v === null) roster[eid][d] = "";
+          else if (shifts.some(x => x.name === v)) roster[eid][d] = v;
+          else return send(res, 400, { error: "Unknown shift in roster" });
+        }
+      }
+      await store.setConfig("shifts", { shifts, roster });
+      return send(res, 200, { shifts, roster });
     }
 
     // --- deals ---
