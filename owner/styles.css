@@ -316,3 +316,11 @@ html:not([data-theme=dark]) .stat.pri{background:linear-gradient(135deg,#5b21b6,
 html:not([data-theme=dark]) .gk .l,html:not([data-theme=dark]) .gk .v,html:not([data-theme=dark]) .gk .s,html:not([data-theme=dark]) .stat .n,html:not([data-theme=dark]) .stat .t{color:#fff!important}
 html:not([data-theme=dark]) .gk .l,html:not([data-theme=dark]) .stat>.t:nth-child(2){opacity:.92}
 html:not([data-theme=dark]) .gk .s,html:not([data-theme=dark]) .stat>.t:nth-child(3){opacity:.9}
+
+/* ===== phones: wide tables scroll sideways instead of squashing ===== */
+@media(max-width:760px){
+  .tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .tw>table{min-width:680px}
+  .tw td input,.tw td select{min-width:88px}
+  .tw th,.tw td{white-space:nowrap}
+}
