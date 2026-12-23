@@ -39,6 +39,11 @@ module.exports = async function run(BASE, RZP_SECRET) {
   const addIphone = async () => { await go("product/iphone-16-pro"); d.getElementById("pdp-add-cart").click(); await sleep(500); await go("cart"); };
 
   check("starts on login", w.location.hash === "#login" && !!d.getElementById("login-form"));
+  { const pi = d.getElementById("login-password-input"); pi.value = "typed-secret"; d.getElementById("toggle-login-pw").click(); await sleep(100);
+    const pj = d.getElementById("login-password-input");
+    check("eye icon shows password and keeps typed text", pj.type === "text" && pj.value === "typed-secret");
+    d.getElementById("toggle-login-pw").click(); await sleep(100);
+    check("eye icon hides again", d.getElementById("login-password-input").type === "password" && d.getElementById("login-password-input").value === "typed-secret"); }
   await go("cart");
   check("cart protected when logged out", w.location.hash === "#login");
 

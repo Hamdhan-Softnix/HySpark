@@ -2309,11 +2309,20 @@
     // Auth Login & Signup
     const toggleLoginPw = document.getElementById("toggle-login-pw");
     if (toggleLoginPw) {
-      toggleLoginPw.addEventListener("click", () => { ui.showLoginPassword = !ui.showLoginPassword; render(); });
+      toggleLoginPw.addEventListener("click", () => {
+        // flip the field in place so what the user already typed is kept
+        ui.showLoginPassword = !ui.showLoginPassword;
+        const inp = document.getElementById("login-password-input");
+        if (inp) inp.type = ui.showLoginPassword ? "text" : "password";
+      });
     }
     const toggleSignupPw = document.getElementById("toggle-signup-pw");
     if (toggleSignupPw) {
-      toggleSignupPw.addEventListener("click", () => { ui.showSignupPassword = !ui.showSignupPassword; render(); });
+      toggleSignupPw.addEventListener("click", () => {
+        ui.showSignupPassword = !ui.showSignupPassword;
+        const inp = toggleSignupPw.parentElement.querySelector("input");
+        if (inp) inp.type = ui.showSignupPassword ? "text" : "password";
+      });
     }
     const forgotPwBtn = document.getElementById("forgot-pw-btn");
     if (forgotPwBtn) {
