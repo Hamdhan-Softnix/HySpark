@@ -279,3 +279,16 @@ table td{padding:13px 12px}
 .segb.on.Late{background:#f97316;border-color:#f97316;color:#fff}.dayc.Late{background:#ffedd5;color:#c2410c}
 .g4x{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
 @media(max-width:1000px){.g4x{grid-template-columns:repeat(2,1fr)}}
+
+/* ===== compact stat strip ===== */
+.stats{display:grid;grid-template-columns:repeat(8,1fr);gap:10px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;text-decoration:none;color:inherit;display:block}
+a.stat:hover{border-color:var(--pri)}
+.stat .n{font-size:26px;font-weight:700;letter-spacing:-.02em;line-height:1.1;color:var(--ink)}
+.stat .t{font-size:12px;color:var(--mut);margin-top:3px;white-space:nowrap}
+.stat.ok .n{color:#059669}.stat.bad .n{color:#dc2626}.stat.warn .n{color:#d97706}.stat.pri .n{color:#6d28d9}
+.g2x{display:grid;grid-template-columns:1.5fr 1fr;gap:16px}
+.notice{background:#fff7ed;color:#9a3412;border-radius:8px;padding:8px 12px;font-size:13px;margin-bottom:8px;display:flex;align-items:center}
+[data-theme=dark] .notice{background:#3a2a12;color:#fbbf24}
+@media(max-width:1100px){.stats{grid-template-columns:repeat(4,1fr)}}
+@media(max-width:860px){.g2x{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}}

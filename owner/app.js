@@ -548,7 +548,9 @@
     td = td || {};
     const cnt = k => act.filter(e => td[e.id] === k).length, unmarked = act.filter(e => !td[e.id]).length;
     const pending = lv.leaves.filter(l => l.status === "Pending");
-    const upcoming = lv.leaves.filter(l => l.status === "Approved" && l.to >= today).sort((a, b) => a.from.localeCompare(b.from)).slice(0, 6);
+    const upcoming = lv.leaves.filter(l => l.status === "Approved" && l.to >= today).sort((a, b) => a.from.localeCompare(b.from)).slice(0, 5);
+    const wd = new Date().getDay(), fullDay = (sh.shifts.find(q => q.name === "Full day") || sh.shifts[0]).name;
+    const shiftOf = e => { const saved = (sh.roster[e.id] || {})[wd], sn = saved !== undefined ? saved : (wd === 0 ? "" : fullDay); return sh.shifts.find(q => q.name === sn); };
     const [y, mo] = month.split("-").map(Number), nd = new Date(y, mo, 0).getDate();
     const elapsed = month === today.slice(0, 7) ? +today.slice(8) : month < today.slice(0, 7) ? nd : 0;
     const rows = act.map(e => {
@@ -557,22 +559,22 @@
       const worked = r.present + r.half * 0.5 + r.leave, marked = r.present + r.half + r.leave + r.absent;
       return { name: e.name, role: e.role, present: r.present, late: r.late, half: r.half, leave: r.leave, absent: r.absent, unmarked: Math.max(0, elapsed - marked), pct: elapsed ? Math.min(100, Math.round(worked / elapsed * 100)) : 0 };
     });
-    v.innerHTML = `<div class="grid g4x" style="margin-bottom:18px">
-      <div class="gk gk-purple"><span class="gki">${ICONS.users}</span><div class="l">TOTAL EMPLOYEES</div><div class="v">${act.length}</div><div class="s">active staff</div></div>
-      <div class="gk gk-green"><span class="gki">${ICONS.users}</span><div class="l">PRESENT TODAY</div><div class="v">${cnt("Present") + cnt("Late")}</div><div class="s">${cnt("Late")} came late</div></div>
-      <div class="gk gk-red"><span class="gki">${ICONS.wrench}</span><div class="l">ABSENT TODAY</div><div class="v">${cnt("Absent")}</div><div class="s">no pay</div></div>
-      <div class="gk gk-orange"><span class="gki">${ICONS.calendar}</span><div class="l">LATE ARRIVALS</div><div class="v">${cnt("Late")}</div><div class="s">today</div></div>
-      <div class="gk gk-purple"><span class="gki">${ICONS.tag}</span><div class="l">ON LEAVE</div><div class="v">${cnt("Leave")}</div><div class="s">paid leave today</div></div>
-      <div class="gk gk-green"><span class="gki">${ICONS.bill}</span><div class="l">HALF DAY</div><div class="v">${cnt("Half")}</div><div class="s">today</div></div>
-      <div class="gk gk-orange"><span class="gki">${ICONS.inbox}</span><div class="l">NOT MARKED YET</div><div class="v">${unmarked}</div><div class="s"><a href="#attendance" style="color:#fff;text-decoration:underline">Mark today's attendance</a></div></div>
-      <div class="gk ${pending.length ? "gk-red" : "gk-green"}"><span class="gki">${ICONS.inbox}</span><div class="l">PENDING LEAVE REQUESTS</div><div class="v">${pending.length}</div><div class="s"><a href="#leave" style="color:#fff;text-decoration:underline">${pending.length ? "Review now" : "All clear"}</a></div></div></div>
-      <div class="grid g2" style="margin-top:18px"><div class="card"><h3>Upcoming &amp; current leaves</h3>${upcoming.length ? upcoming.map(l => `<div class="srow"><div class="grow"><div class="b">${esc(l.empName)}</div><div class="small mut">${esc(l.type)} leave &middot; ${l.days} day(s)</div></div><div class="r small"><b>${esc(l.from)}</b>${l.to !== l.from ? "<br>to " + esc(l.to) : ""}</div></div>`).join("") : '<p class="mut" style="padding:14px 0;text-align:center">No approved leaves coming up.</p>'}<a class="more" href="#leave">All leave requests →</a></div>
-      <div class="card"><h3>Today's shifts</h3>${(() => { const w = new Date().getDay(); return act.length ? act.map(e => { const saved = (sh.roster[e.id] || {})[w], sn = saved !== undefined ? saved : (w === 0 ? "" : (sh.shifts.find(q => q.name === "Full day") || sh.shifts[0]).name); const x = sh.shifts.find(q => q.name === sn); return `<div class="srow"><div class="grow"><div class="b">${esc(e.name)}</div></div><div class="r small">${x ? `<b>${esc(x.name)}</b> ${esc(x.start)} - ${esc(x.end)}` : pill("Off / not set")}</div></div>`; }).join("") : '<p class="mut">No employees.</p>'; })()}<a class="more" href="#shifts">Shift scheduling →</a></div></div>
-      <div class="card" style="margin-top:18px"><div class="bar" style="margin-bottom:10px"><h3 style="margin:0">Monthly report</h3><span class="sp"></span><input type="month" id="rm" value="${esc(month)}"><button class="btn ghost" id="rc">Export CSV</button></div>
+    const SL = { Present: ["Present", "ok"], Late: ["Came late", "warn"], Half: ["Half day", "pri"], Leave: ["Paid leave", "pri"], Absent: ["Absent", "bad"] };
+    const stat = (n, t, cls, href) => `<${href ? 'a href="' + href + '"' : "div"} class="stat ${cls || ""}"><div class="n">${n}</div><div class="t">${t}</div></${href ? "a" : "div"}>`;
+    v.innerHTML = `<div class="stats">${stat(act.length, "Employees", "")}${stat(cnt("Present") + cnt("Late"), "Present today", "ok")}${stat(cnt("Absent"), "Absent", "bad")}${stat(cnt("Late"), "Late", "warn")}${stat(cnt("Leave"), "On leave", "pri")}${stat(cnt("Half"), "Half day", "pri")}${stat(unmarked, "Not marked", unmarked ? "warn" : "", "#attendance")}${stat(pending.length, "Leave requests", pending.length ? "bad" : "", "#leave")}</div>
+      <div class="grid g2x" style="margin-top:16px">
+        <div class="card"><div class="bar" style="margin-bottom:6px"><h3 style="margin:0">Today &middot; ${esc(new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short" }))}</h3><span class="sp"></span><a class="btn sm" href="#attendance">Mark attendance</a></div>
+          ${act.length ? `<table><tr><th>Employee</th><th>Shift</th><th>Status</th></tr>${act.map(e => { const x = shiftOf(e), st = td[e.id]; return `<tr><td class="b">${esc(e.name)}</td><td class="small">${x ? esc(x.name) + " <span class='mut'>" + esc(x.start) + "-" + esc(x.end) + "</span>" : '<span class="mut">Off</span>'}</td><td>${st ? pill(SL[st][0], SL[st][1]) : `<button class="btn sec sm" data-q="${esc(e.id)}" data-s="Present">Present</button> <button class="btn sec sm" data-q="${esc(e.id)}" data-s="Absent">Absent</button>`}</td></tr>`; }).join("")}</table>` : '<p class="mut" style="padding:16px 0">No employees yet. Add staff in HR &amp; Payroll.</p>'}</div>
+        <div class="card"><h3>Leave</h3>${pending.length ? `<div class="notice">${pending.length} request(s) waiting <a class="btn sm" href="#leave" style="margin-left:8px">Review</a></div>` : ""}
+          ${upcoming.length ? upcoming.map(l => `<div class="srow"><div class="grow"><div class="b">${esc(l.empName)}</div><div class="small mut">${esc(l.type)} &middot; ${l.days} day(s)</div></div><div class="r small">${esc(l.from)}${l.to !== l.from ? "<br>to " + esc(l.to) : ""}</div></div>`).join("") : '<p class="mut" style="padding:10px 0">No approved leave coming up.</p>'}
+          <a class="more" href="#leave">All leave requests →</a></div></div>
+      <div class="card" style="margin-top:16px"><div class="bar" style="margin-bottom:10px"><h3 style="margin:0">Monthly report</h3><span class="sp"></span><input type="month" id="rm" value="${esc(month)}"><button class="btn ghost" id="rc">Export CSV</button></div>
       <div class="tw"><table><tr><th>Employee</th><th class="r">Present</th><th class="r">Late</th><th class="r">Half day</th><th class="r">Paid leave</th><th class="r">Absent</th><th class="r">Not marked</th><th class="r">Attendance</th></tr>
-      ${rows.map(r => `<tr><td class="b">${esc(r.name)}<div class="small mut">${esc(r.role)}</div></td><td class="r">${r.present}</td><td class="r">${r.late || 0}</td><td class="r">${r.half}</td><td class="r">${r.leave}</td><td class="r">${r.absent}</td><td class="r">${r.unmarked ? pill(String(r.unmarked), "warn") : 0}</td><td class="r b">${r.pct}%</td></tr>`).join("") || '<tr><td colspan="8" class="mut">No active employees yet. Add staff in HR &amp; Payroll.</td></tr>'}</table></div></div>`;
+      ${rows.map(r => `<tr><td class="b">${esc(r.name)}</td><td class="r">${r.present}</td><td class="r">${r.late}</td><td class="r">${r.half}</td><td class="r">${r.leave}</td><td class="r">${r.absent}</td><td class="r">${r.unmarked ? pill(String(r.unmarked), "warn") : 0}</td><td class="r b">${r.pct}%</td></tr>`).join("") || '<tr><td colspan="8" class="mut">No active employees yet.</td></tr>'}</table></div>
+      <p class="small mut" style="margin:10px 0 0">Attendance % = (present + half days x 0.5 + paid leave) out of days passed this month.</p></div>`;
     $("#rm").onchange = e => { if (e.target.value) { hs.month = e.target.value; views.attreport(v); } };
     $("#rc").onclick = () => csv(`attendance-${month}.csv`, [["Employee", "Role", "Present", "Late", "Half day", "Paid leave", "Absent", "Not marked", "Attendance %"], ...rows.map(r => [r.name, r.role, r.present, r.late, r.half, r.leave, r.absent, r.unmarked, r.pct])]);
+    $$("[data-q]").forEach(b => b.onclick = guard(async () => { await api("/attendance", "PUT", { date: today, marks: { [b.dataset.q]: b.dataset.s } }); views.attreport(v); }));
   };
 
   views.shifts = async v => {
