@@ -76,6 +76,24 @@ module.exports = async function run(BASE) {
   ok("expense added", ex.s === 201);
   const sm2 = (await call("GET", "/api/admin/summary", null, A)).j;
   ok("summary has expenses/payables", sm2.expensesTotal >= 1500 && sm2.payables === 0);
+  const exS = async () => (await call("GET", "/api/admin/summary", null, A)).j;
+  const exBase = await exS();
+  const exP = await call("POST", "/api/admin/expenses", { amount: 700, category: "Transport", status: "Pending" }, A);
+  ok("pending expense created unpaid", exP.j.expense.status === "Pending" && exP.j.expense.paid === false);
+  const exS1 = await exS();
+  ok("pending not counted", exS1.expensesTotal === exBase.expensesTotal && exS1.payables === exBase.payables);
+  ok("cannot pay pending", (await call("PATCH", "/api/admin/expenses/" + exP.j.expense.id, { paid: true }, A)).s === 409);
+  ok("bad status rejected", (await call("PATCH", "/api/admin/expenses/" + exP.j.expense.id, { status: "Zzz" }, A)).s === 400);
+  ok("approve", (await call("PATCH", "/api/admin/expenses/" + exP.j.expense.id, { status: "Approved" }, A)).j.expense.status === "Approved");
+  const exS2 = await exS();
+  ok("approved counted + unpaid in payables", exS2.expensesTotal === exBase.expensesTotal + 700 && exS2.payables === exBase.payables + 700);
+  const exD = await call("PATCH", "/api/admin/expenses/" + exP.j.expense.id, { paid: true, payMode: "UPI" }, A);
+  ok("mark paid", exD.j.expense.paid === true && exD.j.expense.payMode === "UPI" && !!exD.j.expense.paidDate);
+  ok("paid leaves payables", (await exS()).payables === exBase.payables);
+  ok("reject clears paid", (await call("PATCH", "/api/admin/expenses/" + exP.j.expense.id, { status: "Rejected" }, A)).j.expense.paid === false && (await exS()).expensesTotal === exBase.expensesTotal);
+  const exU = await call("POST", "/api/admin/expenses", { amount: 300, category: "Rent", paid: false }, A);
+  ok("unpaid approved expense", exU.j.expense.status === "Approved" && exU.j.expense.paid === false && (await exS()).payables === exBase.payables + 300);
+  await call("DELETE", "/api/admin/expenses/" + exU.j.expense.id, null, A); await call("DELETE", "/api/admin/expenses/" + exP.j.expense.id, null, A);
   ok("expense removed", (await call("DELETE", "/api/admin/expenses/" + ex.j.expense.id, null, A)).s === 200);
 
   // cost price survives edits that don't mention it

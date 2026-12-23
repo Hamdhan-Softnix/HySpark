@@ -89,7 +89,7 @@
   // [first route, icon, label, all routes that light it up]
   const NAV = [
     [null, [["dashboard", "home", "Home", ["dashboard"]], ["pos", "bill", "New Sale", ["pos"]], ["orders", "cart", "Orders", ["orders"]], ["service", "wrench", "Service Bookings", ["service"]]]],
-    ["SHOP", [["products", "box", "Products & Stock", ["products"]], ["deals", "tag", "Offers", ["deals"]], ["customers", "users", "Customers", ["customers"]]]],
+    ["SHOP", [["products", "box", "Products & Stock", ["products", "deals"]], ["customers", "users", "Customers", ["customers"]]]],
     ["BUYING", [["purchase", "inbox", "Purchases & Suppliers", ["purchase", "parties"]]]],
     ["TEAM", [["hr", "team", "HR & Payroll", ["hr", "attendance", "payroll"]], ["attreport", "calendar", "Attendance & Leave", ["attreport", "leave", "balance", "shifts"]]]],
     ["MONEY", [["expenses", "wallet", "Expenses", ["expenses"]], ["accounting", "chart", "Profit & Reports", ["accounting", "transaction", "reports"]]]],
@@ -123,6 +123,7 @@
   const TABS = {
     attreport: LVTABS, leave: LVTABS, balance: LVTABS, shifts: LVTABS,
     hr: HRTABS, attendance: HRTABS, payroll: HRTABS,
+    products: [["products", "Products"], ["deals", "Offers"]], deals: [["products", "Products"], ["deals", "Offers"]],
     purchase: [["purchase", "Purchases"], ["parties", "Suppliers"]], parties: [["purchase", "Purchases"], ["parties", "Suppliers"]],
     accounting: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]], transaction: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]], reports: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]]
   };
@@ -379,14 +380,29 @@
   }
 
   // ---------- expenses ----------
+  const exSt = x => x.status || "Approved", exPaid = x => x.paid !== false;
+  const exf = { f: "all" };
   views.expenses = v => {
-    const month = isoDate(new Date()).slice(0, 7), tot = S.expenses.reduce((t, x) => t + x.amount, 0), mon = S.expenses.filter(x => x.date.slice(0, 7) === month).reduce((t, x) => t + x.amount, 0);
-    const byCat = {}; S.expenses.filter(x => x.date.slice(0, 7) === month).forEach(x => { byCat[x.category] = (byCat[x.category] || 0) + x.amount; });
-    v.innerHTML = `<h2>Expenses</h2><div class="grid g4" style="margin-bottom:14px"><div class="gk gk-red"><div class="l">THIS MONTH</div><div class="v">${inr(mon)}</div><div class="s">All time ${inr(tot)}</div></div></div>
-      <div class="grid g2"><div class="card"><h3>Add expense</h3><form id="ef"><div class="row2"><div><label>Date</label><input type="date" id="e_d" value="${isoDate(new Date())}"></div><div><label>Amount (₹)</label><input type="number" id="e_a" min="1" required></div></div><div class="row2"><div><label>Category</label><select id="e_c">${S.expCats.map(c => `<option>${esc(c)}</option>`).join("")}</select></div><div><label>Mode</label><select id="e_m"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank</option></select></div></div><label>Note</label><input id="e_n" maxlength="200"><button class="btn" style="margin-top:14px;width:100%">Add expense</button></form></div>
-      <div class="card"><h3>This month by category</h3>${Object.keys(byCat).length ? `<table>${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, a]) => `<tr><td>${esc(k)}</td><td class="r b">${inr(a)}</td></tr>`).join("")}</table>` : '<p class="mut">No expenses this month.</p>'}</div></div>
-      <div class="card tw" style="margin-top:14px"><table><tr><th>Date</th><th>Category</th><th>Note</th><th>Mode</th><th class="r">Amount</th><th></th></tr>${S.expenses.map(x => `<tr><td class="small">${esc(x.date)}</td><td>${esc(x.category)}</td><td class="small">${esc(x.note)}</td><td class="small">${esc(x.payMode)}</td><td class="r b">${inr(x.amount)}</td><td class="r"><button class="btn bad sm" data-ex="${esc(x.id)}">Remove</button></td></tr>`).join("") || '<tr><td colspan="6" class="mut">No expenses yet. Add rent, salary or any shop cost using the form above.</td></tr>'}</table></div>`;
-    $("#ef").onsubmit = guard(async e => { e.preventDefault(); await api("/expenses", "POST", { date: $("#e_d").value, amount: $("#e_a").value, category: $("#e_c").value, payMode: $("#e_m").value, note: $("#e_n").value }); toast("Expense added "); await refresh(); });
+    const month = isoDate(new Date()).slice(0, 7), E = S.expenses;
+    const ap = E.filter(x => exSt(x) === "Approved"), pe = E.filter(x => exSt(x) === "Pending"), rj = E.filter(x => exSt(x) === "Rejected"), up = ap.filter(x => !exPaid(x));
+    const sum = l => l.reduce((t, x) => t + x.amount, 0);
+    const monL = ap.filter(x => x.date.slice(0, 7) === month);
+    const byCat = {}; monL.forEach(x => { byCat[x.category] = (byCat[x.category] || 0) + x.amount; });
+    const tiles = [["all", "Total Expenses", inr(sum(ap)), "approved, all time"], ["month", "Monthly Expenses", inr(sum(monL)), "this month"], ["Pending", "Pending Approval", pe.length, inr(sum(pe))], ["Approved", "Approved Expenses", ap.length, inr(sum(ap))], ["unpaid", "Unpaid Expenses", inr(sum(up)), up.length + " to pay"], ["Rejected", "Rejected Requests", rj.length, inr(sum(rj))]];
+    const rows = E.filter(x => exf.f === "all" || (exf.f === "month" ? exSt(x) === "Approved" && x.date.slice(0, 7) === month : exf.f === "unpaid" ? exSt(x) === "Approved" && !exPaid(x) : exSt(x) === exf.f));
+    const stPill = x => { const t = exSt(x); return t === "Pending" ? '<span class="pill warn">Pending</span>' : t === "Rejected" ? '<span class="pill bad">Rejected</span>' : (exPaid(x) ? '<span class="pill ok">Paid</span>' : '<span class="pill warn">Unpaid</span>'); };
+    const acts = x => { const t = exSt(x); let h = ""; if (t === "Pending") h = `<button class="btn sm" data-exa="${esc(x.id)}">Approve</button> <button class="btn ghost sm" data-exr="${esc(x.id)}">Reject</button> `; else if (t === "Rejected") h = `<button class="btn ghost sm" data-exo="${esc(x.id)}">Reopen</button> `; else if (!exPaid(x)) h = `<button class="btn sm" data-exp="${esc(x.id)}">Mark paid</button> `; return h + `<button class="btn bad sm" data-ex="${esc(x.id)}">Remove</button>`; };
+    v.innerHTML = `<h2>Expenses</h2><div class="stats" style="margin-bottom:14px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">${tiles.map((t, i) => `<div class="stat ${["", "", "warn", "ok", "warn", "bad"][i]}" data-ef="${t[0]}" style="cursor:pointer;${exf.f === t[0] ? "outline:2px solid #16a34a;" : ""}"><div class="n">${t[2]}</div><div class="t" style="font-weight:600;color:var(--ink)">${t[1]}</div><div class="t">${t[3]}</div></div>`).join("")}</div>
+      <div class="grid g2"><div class="card"><h3>Add expense</h3><form id="ef"><div class="row2"><div><label>Date</label><input type="date" id="e_d" value="${isoDate(new Date())}"></div><div><label>Amount (₹)</label><input type="number" id="e_a" min="1" required></div></div><div class="row2"><div><label>Category</label><select id="e_c">${S.expCats.map(c => `<option>${esc(c)}</option>`).join("")}</select></div><div><label>Mode</label><select id="e_m"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank</option></select></div></div><div class="row2"><div><label>Type</label><select id="e_s"><option value="Approved">Approved (owner's own expense)</option><option value="Pending">Request for approval</option></select></div><div><label>Payment</label><select id="e_p"><option value="1">Already paid</option><option value="0">Not paid yet</option></select></div></div><label>Note</label><input id="e_n" maxlength="200"><button class="btn" style="margin-top:14px;width:100%">Add expense</button></form></div>
+      <div class="card"><h3>This month by category</h3>${Object.keys(byCat).length ? `<table>${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, a]) => `<tr><td>${esc(k)}</td><td class="r b">${inr(a)}</td></tr>`).join("")}</table>` : '<p class="mut">No approved expenses this month.</p>'}</div></div>
+      <div class="card tw" style="margin-top:14px"><table><tr><th>Date</th><th>Category</th><th>Note</th><th>Mode</th><th>Status</th><th class="r">Amount</th><th></th></tr>${rows.map(x => `<tr><td class="small">${esc(x.date)}</td><td>${esc(x.category)}</td><td class="small">${esc(x.note)}</td><td class="small">${esc(x.payMode)}</td><td>${stPill(x)}</td><td class="r b">${inr(x.amount)}</td><td class="r">${acts(x)}</td></tr>`).join("") || '<tr><td colspan="7" class="mut">Nothing here. Add an expense using the form above.</td></tr>'}</table></div>`;
+    $("#ef").onsubmit = guard(async e => { e.preventDefault(); await api("/expenses", "POST", { date: $("#e_d").value, amount: $("#e_a").value, category: $("#e_c").value, payMode: $("#e_m").value, note: $("#e_n").value, status: $("#e_s").value, paid: $("#e_p").value === "1" }); toast("Expense added "); await refresh(); });
+    $$("[data-ef]").forEach(t => t.onclick = () => { exf.f = exf.f === t.dataset.ef ? "all" : t.dataset.ef; views.expenses(v); });
+    const setSt = (attr, key, status, msg) => $$("[" + attr + "]").forEach(b => b.onclick = guard(async () => { await api("/expenses/" + b.getAttribute(attr), "PATCH", { status }); toast(msg); await refresh(); }));
+    setSt("data-exa", 0, "Approved", "Approved");
+    setSt("data-exr", 0, "Rejected", "Rejected");
+    setSt("data-exo", 0, "Pending", "Moved back to pending");
+    $$("[data-exp]").forEach(b => b.onclick = guard(async () => { const x = S.expenses.find(y => y.id === b.dataset.exp); await api("/expenses/" + x.id, "PATCH", { paid: true, payMode: x.payMode }); toast("Marked as paid"); await refresh(); }));
     $$("[data-ex]").forEach(b => b.onclick = guard(async () => { if (!confirm("Remove this expense?")) return; await api("/expenses/" + b.dataset.ex, "DELETE"); toast("Removed"); await refresh(); }));
   };
 
@@ -396,7 +412,7 @@
     const rows = [];
     S.orders.filter(o => o.status !== "Cancelled" && o.paymentStatus === "paid").forEach(o => rows.push({ at: o.paymentMethod === "store" && o.deliveredAt ? o.deliveredAt : o.createdAt, type: "Sale", ref: "#" + o.id, who: o.customer?.name, mode: modeOf(o), inn: o.total, out: 0 }));
     S.purchases.filter(p => !p.cancelled).forEach(p => (p.payments || []).forEach(x => rows.push({ at: x.at, type: "Purchase payment", ref: p.invoiceNo || "Bill " + p.id.slice(0, 4), who: p.partyName, mode: x.payMode, inn: 0, out: x.amount })));
-    S.expenses.forEach(e => rows.push({ at: e.date + "T12:00:00", type: "Expense", ref: e.category, who: e.note || "", mode: e.payMode, inn: 0, out: e.amount }));
+    S.expenses.filter(e => (e.status || "Approved") === "Approved" && e.paid !== false).forEach(e => rows.push({ at: (e.paidDate || e.date) + "T12:00:00", type: "Expense", ref: e.category, who: e.note || "", mode: e.payMode, inn: 0, out: e.amount }));
     rows.forEach(r => { r.date = dayOf(r.at); });
     return rows.sort((a, b) => (b.at < a.at ? -1 : 1));
   }
@@ -426,13 +442,13 @@
       const bills = S.purchases.filter(p => !p.cancelled && p.date >= lg.from && p.date <= lg.to).reduce((t, p) => t + p.total, 0);
       const modes = {}; rows.forEach(r => { const m = modes[r.mode] = modes[r.mode] || { i: 0, o: 0 }; m.i += r.inn; m.o += r.out; });
       const recv = S.orders.filter(o => o.status !== "Cancelled" && !["paid", "refunded"].includes(o.paymentStatus));
-      const pay = S.purchases.filter(p => !p.cancelled && p.total > p.paid);
-      const cats = {}; S.expenses.filter(e => e.date >= lg.from && e.date <= lg.to).forEach(e => { cats[e.category] = (cats[e.category] || 0) + e.amount; });
+      const pay = S.purchases.filter(p => !p.cancelled && p.total > p.paid), unpExp = S.expenses.filter(e => (e.status || "Approved") === "Approved" && e.paid === false);
+      const cats = {}; S.expenses.filter(e => (e.status || "Approved") === "Approved" && e.date >= lg.from && e.date <= lg.to).forEach(e => { cats[e.category] = (cats[e.category] || 0) + e.amount; });
       const cost = {}; S.products.forEach(p => { cost[p.id] = p.cost || 0; });
       let cogs = 0; S.orders.filter(o => o.status !== "Cancelled" && o.paymentStatus === "paid" && dayOf(o.createdAt) >= lg.from && dayOf(o.createdAt) <= lg.to).forEach(o => (o.items || []).forEach(l => { cogs += (cost[l.productId] || 0) * l.qty; }));
       const gross = sales - cogs, net = gross - exp;
       $("#ab").innerHTML = `<div class="grid g4"><div class="gk gk-green"><div class="l">CASH IN</div><div class="v">${inr(inn)}</div><div class="s">sales received</div></div><div class="gk gk-red"><div class="l">CASH OUT</div><div class="v">${inr(out)}</div><div class="s">suppliers + expenses</div></div>
-        <div class="gk gk-orange"><div class="l">RECEIVABLES</div><div class="v">${inr(recv.reduce((t, o) => t + o.total, 0))}</div><div class="s">${recv.length} unpaid orders</div></div><div class="gk gk-purple"><div class="l">PAYABLES</div><div class="v">${inr(pay.reduce((t, p) => t + p.total - p.paid, 0))}</div><div class="s">${pay.length} unpaid bills</div></div></div>
+        <div class="gk gk-orange"><div class="l">RECEIVABLES</div><div class="v">${inr(recv.reduce((t, o) => t + o.total, 0))}</div><div class="s">${recv.length} unpaid orders</div></div><div class="gk gk-purple"><div class="l">PAYABLES</div><div class="v">${inr(pay.reduce((t, p) => t + p.total - p.paid, 0) + unpExp.reduce((t, e) => t + e.amount, 0))}</div><div class="s">${pay.length} unpaid bills${unpExp.length ? " + " + unpExp.length + " unpaid expenses" : ""}</div></div></div>
         <div class="grid g2" style="margin-top:14px">
         <div class="card"><h3>Profit & loss</h3><table><tr><td>Sales</td><td class="r">${inr(sales)}</td></tr><tr><td>Cost of goods sold</td><td class="r">− ${inr(cogs)}</td></tr><tr><td class="b">Gross profit</td><td class="r b">${inr(gross)}</td></tr><tr><td>Expenses</td><td class="r">− ${inr(exp)}</td></tr><tr><td class="b">${net >= 0 ? "Net profit" : "Net loss"}</td><td class="r b" style="color:${net >= 0 ? "var(--ok)" : "var(--bad)"}">${inr(net)}</td></tr><tr><td class="mut small">Stock bought in period (not deducted)</td><td class="r mut small">${inr(bills)}</td></tr></table></div>
         <div class="card"><h3>Money by payment mode</h3><table><tr><th>Mode</th><th class="r">In</th><th class="r">Out</th><th class="r">Net</th></tr>${Object.entries(modes).map(([k, m]) => `<tr><td>${esc(k)}</td><td class="r">${inr(m.i)}</td><td class="r">${inr(m.o)}</td><td class="r b">${inr(m.i - m.o)}</td></tr>`).join("") || '<tr><td colspan="4" class="mut">No transactions.</td></tr>'}</table></div>
@@ -768,7 +784,7 @@
       const cost = {}; S.products.forEach(p => { cost[p.id] = p.cost || 0; });
       let cogs = 0, noCost = 0;
       list.forEach(o => (o.items || []).forEach(l => { const c = cost[l.productId]; if (c) cogs += c * l.qty; else noCost++; }));
-      const expR = S.expenses.filter(x => x.date >= rp.from && x.date <= rp.to).reduce((t, x) => t + x.amount, 0);
+      const expR = S.expenses.filter(x => (x.status || "Approved") === "Approved" && x.date >= rp.from && x.date <= rp.to).reduce((t, x) => t + x.amount, 0);
       const purR = S.purchases.filter(x => !x.cancelled && x.date >= rp.from && x.date <= rp.to).reduce((t, x) => t + x.total, 0);
       const gross = total - cogs, net = gross - expR;
       const t2 = rows => rows.length ? `<table>${rows.map(([k, t]) => `<tr><td>${esc(k)}</td><td class="r mut">${t.q} pcs</td><td class="r b">${inr(t.a)}</td></tr>`).join("")}</table>` : `<p class="mut">No data.</p>`;

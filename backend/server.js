@@ -588,7 +588,25 @@ async function handleApi(req, res, pathname) {
         if (!EXPENSE_CATS.includes(body.category)) return send(res, 400, { error: "Choose a category" });
         const e = { id: rid(), date: isDate(body.date) ? body.date : new Date().toISOString().slice(0, 10), category: body.category, amount,
           payMode: ["Cash", "UPI", "Card", "Bank"].includes(body.payMode) ? body.payMode : "Cash", note: String(body.note || "").slice(0, 200), createdAt: new Date().toISOString() };
+        if (body.status === "Pending") { e.status = "Pending"; e.paid = false; }
+        else { e.status = "Approved"; e.paid = body.paid !== false; if (e.paid) e.paidDate = e.date; }
         list.unshift(e); await store.setConfig("expenses", list); return send(res, 201, { expense: e });
+      }
+      if (m === "PATCH" && (mm = pathname.match(/^\/api\/admin\/expenses\/([\w-]+)$/))) {
+        const x = list.find(y => y.id === mm[1]);
+        if (!x) return send(res, 404, { error: "Expense not found" });
+        const today = new Date().toISOString().slice(0, 10);
+        if (body.status !== undefined) {
+          if (!["Pending", "Approved", "Rejected"].includes(body.status)) return send(res, 400, { error: "Invalid status" });
+          x.status = body.status; x.decidedAt = new Date().toISOString();
+          if (body.status !== "Approved") { x.paid = false; delete x.paidDate; }
+        }
+        if (body.paid !== undefined) {
+          if ((x.status || "Approved") !== "Approved") return send(res, 409, { error: "Approve the expense first" });
+          x.paid = !!body.paid;
+          if (x.paid) { x.paidDate = isDate(body.paidDate) ? body.paidDate : today; if (["Cash", "UPI", "Card", "Bank"].includes(body.payMode)) x.payMode = body.payMode; } else delete x.paidDate;
+        }
+        await store.setConfig("expenses", list); return send(res, 200, { expense: x });
       }
       if (m === "DELETE" && (mm = pathname.match(/^\/api\/admin\/expenses\/([\w-]+)$/))) {
         const i = list.findIndex(x => x.id === mm[1]);
@@ -930,9 +948,9 @@ async function handleApi(req, res, pathname) {
         activeOrders: orders.filter(o => !["Delivered", "Cancelled"].includes(o.status)).length,
         activeTickets: tickets.filter(t => !["Completed", "Cancelled"].includes(t.status)).length,
         customers: users.length, byStatus, smsEnabled: sms.enabled, ownerAlerts: !!OWNER_PHONE,
-        payables: ((await store.getConfig("purchases")) || []).filter(x => !x.cancelled).reduce((t, x) => t + x.total - x.paid, 0),
-        expensesTotal: ((await store.getConfig("expenses")) || []).reduce((t, x) => t + x.amount, 0),
-        expensesMonth: ((await store.getConfig("expenses")) || []).filter(x => x.date.slice(0, 7) === new Date().toISOString().slice(0, 7)).reduce((t, x) => t + x.amount, 0),
+        payables: ((await store.getConfig("purchases")) || []).filter(x => !x.cancelled).reduce((t, x) => t + x.total - x.paid, 0) + ((await store.getConfig("expenses")) || []).filter(x => (x.status || "Approved") === "Approved" && x.paid === false).reduce((t, x) => t + x.amount, 0),
+        expensesTotal: ((await store.getConfig("expenses")) || []).filter(x => (x.status || "Approved") === "Approved").reduce((t, x) => t + x.amount, 0),
+        expensesMonth: ((await store.getConfig("expenses")) || []).filter(x => (x.status || "Approved") === "Approved").filter(x => x.date.slice(0, 7) === new Date().toISOString().slice(0, 7)).reduce((t, x) => t + x.amount, 0),
         products: plist.length, lowStock: tracked.filter(p => p.stock > 0 && p.stock <= (p.lowStockAt || settings.lowStock)).length,
         outOfStock: tracked.filter(p => p.stock <= 0).length
       });
