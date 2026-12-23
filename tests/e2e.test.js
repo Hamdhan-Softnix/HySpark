@@ -97,11 +97,20 @@ module.exports = async function run(BASE, RZP_SECRET) {
 
   // --- Service card "Book" books the slot directly ---
   await go("service");
+  d.querySelector("[data-select-srv]").click(); await sleep(400);
+  check("service Book asks for the model first", w.location.hash === "#service");
+  { const ms = d.getElementById("srv-model-select"); check("model list has many models + Other", ms.options.length > 20 && [...ms.options].some(o => o.value === "__other"));
+    ms.value = "__other"; ms.dispatchEvent(new w.Event("change")); const oi = d.getElementById("srv-model-other");
+    check("Other shows a text box", oi.style.display !== "none"); oi.value = "Redmi Note 7"; oi.dispatchEvent(new w.Event("input")); }
   d.querySelector("[data-select-srv]").click(); await sleep(1500);
   check("service Book books directly", w.location.hash === "#repair-tickets");
+  check("typed model saved in ticket", text().includes("Redmi Note 7"), text().slice(0, 300));
 
   // --- Repair booking goes through server ---
   await go("book-repair");
+  submit(d.getElementById("full-repair-form")); await sleep(300);
+  check("book-repair needs a model", w.location.hash === "#book-repair");
+  { const ms = d.getElementById("rep-model-select"); ms.value = ms.options[1].value; ms.dispatchEvent(new w.Event("change")); }
   submit(d.getElementById("full-repair-form")); await sleep(1200);
   check("repair ticket booked", w.location.hash === "#repair-tickets" && /#HS-[0-9A-F]{6}/.test(text()));
 

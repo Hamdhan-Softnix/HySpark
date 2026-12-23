@@ -200,8 +200,12 @@
     exchangeModelIdx: 0,
     exchangeCondition: "Flawless",
     serviceBrand: "Apple",
+    serviceModel: "",
+    serviceModelOther: "",
     serviceId: "screen",
-    repairModel: "Apple iPhone 16 Pro / 15",
+    repairBrand: "Apple",
+    repairModelSel: "",
+    repairModelOther: "",
     repairServiceId: "screen",
     repairMode: "Store Visit",
     repairDate: isoDate(new Date()),
@@ -890,6 +894,31 @@
   }
 
   // ---------- 7. MOBILE SERVICE ----------
+  // ---- phone model picker: choose from the brand's list, or type a model that is not listed ----
+  const OTHER_MODEL = "__other";
+  function modelPicker(prefix, brand, selected, other) {
+    const list = (DATA.repairBrands[brand] && DATA.repairBrands[brand].models) || [];
+    return `<div class="field-group" style="gap:8px;">
+        <span class="field-label">Phone model</span>
+        <select id="${prefix}-model-select" class="field-select">
+          <option value="" ${selected ? "" : "selected"} disabled>Select your ${esc(brand)} model</option>
+          ${list.map(m => `<option value="${esc(m)}" ${selected === m ? "selected" : ""}>${esc(m)}</option>`).join("")}
+          <option value="${OTHER_MODEL}" ${selected === OTHER_MODEL ? "selected" : ""}>Other — my model is not in the list</option>
+        </select>
+        <input id="${prefix}-model-other" type="text" class="field-input" maxlength="60" placeholder="Type your phone model (e.g. Redmi Note 7)" value="${esc(other || "")}" style="${selected === OTHER_MODEL ? "" : "display:none;"}" />
+      </div>`;
+  }
+  function chosenModel(selected, other) {
+    if (selected === OTHER_MODEL) return String(other || "").trim();
+    return selected || "";
+  }
+  function bindModelPicker(prefix, onChange) {
+    const sel = document.getElementById(prefix + "-model-select"), oth = document.getElementById(prefix + "-model-other");
+    if (!sel) return;
+    sel.addEventListener("change", () => { oth.style.display = sel.value === OTHER_MODEL ? "" : "none"; if (sel.value === OTHER_MODEL) oth.focus(); onChange(sel.value, oth.value); });
+    oth.addEventListener("input", () => onChange(sel.value, oth.value));
+  }
+
   function renderService() {
     const brands = Object.keys(DATA.repairBrands);
     const activeService = DATA.repairServices.find(s => s.id === ui.serviceId) || DATA.repairServices[0];
@@ -914,6 +943,9 @@
             ${brands.map(b => `
               <button type="button" class="pill-tab ${ui.serviceBrand === b ? "active" : ""}" data-srv-brand="${b}">${b}</button>
             `).join("")}
+          </div>
+          <div class="card-panel pad-21" id="service-model-box" style="max-width:520px;">
+            ${modelPicker("srv", ui.serviceBrand, ui.serviceModel, ui.serviceModelOther)}
           </div>
         </div>
 
@@ -946,7 +978,7 @@
               <h2 class="h2-card">Quick Slot Booking</h2>
               <div>
                 <span class="badge-pill badge-red" style="padding:4px 10px;font-size:12px;">
-                  ${esc(ui.serviceBrand)} • ${esc(activeService.name)} • ${formatINR(activePrice)}
+                  ${esc(ui.serviceBrand)}${chosenModel(ui.serviceModel, ui.serviceModelOther) ? " " + esc(chosenModel(ui.serviceModel, ui.serviceModelOther)) : ""} • ${esc(activeService.name)} • ${formatINR(activePrice)}
                 </span>
               </div>
             </div>
@@ -970,9 +1002,9 @@
 
   // ---------- 8. BOOK REPAIR SLOT ----------
   function renderBookRepair() {
-    const models = Object.values(DATA.repairBrands).map(b => b.modelLabel);
+    const brandNames = Object.keys(DATA.repairBrands);
     const activeService = DATA.repairServices.find(s => s.id === ui.repairServiceId) || DATA.repairServices[0];
-    const matchedBrand = Object.keys(DATA.repairBrands).find(b => DATA.repairBrands[b].modelLabel === ui.repairModel) || "Apple";
+    const matchedBrand = ui.repairBrand;
     const price = getServicePrice(matchedBrand, activeService);
     const quickDates = [0, 1, 2, 3].map(n => {
       const d = addDays(n);
@@ -996,11 +1028,12 @@
           <div class="col-span-7" style="display:flex;flex-direction:column;gap:20px;">
             <section class="card-panel pad-21" style="flex-direction:row;flex-wrap:wrap;gap:16px;">
               <label class="field-group" style="flex:1;min-width:220px;">
-                <span class="field-label">Phone Brand &amp; Model</span>
-                <select id="repair-model-select" class="field-select">
-                  ${models.map(m => `<option value="${esc(m)}" ${ui.repairModel === m ? "selected" : ""}>${esc(m)}</option>`).join("")}
+                <span class="field-label">Phone Brand</span>
+                <select id="repair-brand-select" class="field-select">
+                  ${brandNames.map(m => `<option value="${esc(m)}" ${ui.repairBrand === m ? "selected" : ""}>${esc(m)}</option>`).join("")}
                 </select>
               </label>
+              <div style="flex:1;min-width:220px;">${modelPicker("rep", ui.repairBrand, ui.repairModelSel, ui.repairModelOther)}</div>
               <label class="field-group" style="flex:1;min-width:220px;">
                 <span class="field-label">Repair Service</span>
                 <select id="repair-service-select" class="field-select">
@@ -2077,21 +2110,27 @@
     // Service
     document.querySelectorAll("[data-srv-brand]").forEach(btn => {
       btn.addEventListener("click", () => {
-        ui.serviceBrand = btn.dataset.srvBrand;
+        ui.serviceBrand = btn.dataset.srvBrand; ui.serviceModel = ""; ui.serviceModelOther = "";
         render();
       });
     });
     document.querySelectorAll("[data-select-srv]").forEach(btn => {
       btn.addEventListener("click", () => {
         ui.serviceId = btn.dataset.selectSrv;
+        const modelName = chosenModel(ui.serviceModel, ui.serviceModelOther);
+        if (!modelName) {
+          toast("First choose your phone model, then tap Book");
+          const box = document.getElementById("service-model-box"); if (box) { if (box.scrollIntoView) box.scrollIntoView({ behavior: "smooth", block: "center" }); const f = document.getElementById("srv-model-select"); if (f) f.focus(); }
+          return;
+        }
         if (state.user.loggedIn && state.user.name && state.user.phone) {
           btn.disabled = true; btn.textContent = "Booking...";
-          bookTicket({ serviceId: ui.serviceId, brand: ui.serviceBrand, quick: true }, t => `Slot booked! Ticket ${t.id} created.`)
+          bookTicket({ serviceId: ui.serviceId, brand: ui.serviceBrand, model: modelName, quick: true }, t => `Slot booked! Ticket ${t.id} created.`)
             .then(() => { if (getRoute().route === "service") render(); });
         } else {
           render();
           toast("Please check your name and mobile number, then tap Confirm Repair Slot");
-          const f = document.getElementById("quick-service-form"); if (f) f.scrollIntoView({ behavior: "smooth", block: "center" });
+          const f = document.getElementById("quick-service-form"); if (f && f.scrollIntoView) f.scrollIntoView({ behavior: "smooth", block: "center" });
         }
       });
     });
@@ -2109,13 +2148,17 @@
       quickSrvForm.addEventListener("submit", e => {
         e.preventDefault();
         const srv = DATA.repairServices.find(s => s.id === ui.serviceId) || DATA.repairServices[0];
-        bookTicket({ serviceId: srv.id, brand: ui.serviceBrand, quick: true }, t => `Slot booked! Ticket ${t.id} created.`);
+        const modelName = chosenModel(ui.serviceModel, ui.serviceModelOther);
+        if (!modelName) { toast("Please choose your phone model, or type it"); const f = document.getElementById("srv-model-select"); if (f) f.focus(); return; }
+        bookTicket({ serviceId: srv.id, brand: ui.serviceBrand, model: modelName, quick: true }, t => `Slot booked! Ticket ${t.id} created.`);
       });
     }
 
     // Book Repair
-    const rModelSel = document.getElementById("repair-model-select");
-    if (rModelSel) rModelSel.addEventListener("change", e => { ui.repairModel = e.target.value; render(); });
+    const rBrandSel = document.getElementById("repair-brand-select");
+    if (rBrandSel) rBrandSel.addEventListener("change", e => { ui.repairBrand = e.target.value; ui.repairModelSel = ""; ui.repairModelOther = ""; render(); });
+    bindModelPicker("rep", (v, o) => { ui.repairModelSel = v; ui.repairModelOther = o; });
+    bindModelPicker("srv", (v, o) => { ui.serviceModel = v; ui.serviceModelOther = o; });
     const rSrvSel = document.getElementById("repair-service-select");
     if (rSrvSel) rSrvSel.addEventListener("change", e => { ui.repairServiceId = e.target.value; render(); });
     document.querySelectorAll("[data-repair-mode]").forEach(btn => {
@@ -2147,8 +2190,9 @@
       fullRepairForm.addEventListener("submit", e => {
         e.preventDefault();
         const srv = DATA.repairServices.find(s => s.id === ui.repairServiceId) || DATA.repairServices[0];
-        const brand = Object.keys(DATA.repairBrands).find(b => DATA.repairBrands[b].modelLabel === ui.repairModel) || "Apple";
-        bookTicket({ serviceId: srv.id, brand, mode: ui.repairMode, date: ui.repairDate, slot: ui.repairTimeSlot },
+        const brand = ui.repairBrand, model = chosenModel(ui.repairModelSel, ui.repairModelOther);
+        if (!model) { toast("Please choose your phone model, or type it"); const f = document.getElementById("rep-model-select"); if (f) f.focus(); return; }
+        bookTicket({ serviceId: srv.id, brand, model, mode: ui.repairMode, date: ui.repairDate, slot: ui.repairTimeSlot },
           t => `Repair confirmed (${t.id}) for ${ui.repairTimeSlot}`);
       });
     }

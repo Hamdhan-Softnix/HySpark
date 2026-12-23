@@ -69,10 +69,11 @@ function repairQuote({ serviceId, brand, model, mode, date, slot, quick }) {
   const raw = Math.round((srv.basePrice * b.multiplier) / 100) * 100 - 1;
   const price = brand === "Apple" ? srv.basePrice : Math.max(499, raw);
   const modelLabel = b.modelLabel;
+  const mdl = clip(model, 60);
   return quick
-    ? { title: `${brand} — ${srv.name}`, subtitle: `Express Lab • ${srv.time}`, price }
+    ? { title: `${brand}${mdl ? " " + mdl : ""} — ${srv.name}`, subtitle: `Express Lab • ${srv.time}`, price }
     : {
-      title: `${modelLabel} — ${srv.name}`,
+      title: `${mdl ? brand + " " + mdl : modelLabel} — ${srv.name}`,
       subtitle: `${clip(mode, 20) || "Store Visit"} • ${clip(date, 12)} at ${clip(slot, 12)}`,
       price
     };
