@@ -266,3 +266,13 @@ table td{padding:13px 12px}
 .btn{padding:9px 16px}
 .mut td.mut,td.mut{padding:28px 12px;text-align:center}
 @media(max-width:860px){main{padding:16px 14px 36px}.hello .hi{font-size:18px}}
+
+/* ===== HR & payroll ===== */
+.seg{display:inline-flex;gap:6px;flex-wrap:wrap}
+.segb{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:6px 13px;cursor:pointer;font-size:13px;font-weight:550}
+.segb:hover{background:var(--pri2)}
+.segb.on.Present{background:#10b981;border-color:#10b981;color:#fff}.segb.on.Half{background:#f59e0b;border-color:#f59e0b;color:#fff}
+.segb.on.Leave{background:#6366f1;border-color:#6366f1;color:#fff}.segb.on.Absent{background:#ef4444;border-color:#ef4444;color:#fff}
+.sheet th,.sheet td{padding:6px 5px;font-size:12px}.sheet td:first-child,.sheet th:first-child{position:sticky;left:0;background:var(--card);z-index:1}
+.dayc{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:6px;font-size:11px;font-weight:700}
+.dayc.Present{background:#d1fae5;color:#047857}.dayc.Half{background:#fef3c7;color:#b45309}.dayc.Leave{background:#e0e7ff;color:#4338ca}.dayc.Absent{background:#fee2e2;color:#b91c1c}

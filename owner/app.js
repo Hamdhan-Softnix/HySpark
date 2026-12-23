@@ -79,6 +79,7 @@
     inbox: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/></svg>',
     wallet: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 7l2-3h12v3M16 14h2"/></svg>',
     chart: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16h16"/><path d="M8 16V11M12 16V7M16 16v-3"/></svg>',
+    team: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/></svg>',
     gear: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>'
   };
   // [first route, icon, label, all routes that light it up]
@@ -86,6 +87,7 @@
     [null, [["dashboard", "home", "Home", ["dashboard"]], ["pos", "bill", "New Sale", ["pos"]], ["orders", "cart", "Orders", ["orders"]], ["service", "wrench", "Service Bookings", ["service"]]]],
     ["SHOP", [["products", "box", "Products & Stock", ["products"]], ["deals", "tag", "Offers", ["deals"]], ["customers", "users", "Customers", ["customers"]]]],
     ["BUYING", [["purchase", "inbox", "Purchases & Suppliers", ["purchase", "parties"]]]],
+    ["TEAM", [["hr", "team", "HR & Payroll", ["hr", "attendance", "payroll"]]]],
     ["MONEY", [["expenses", "wallet", "Expenses", ["expenses"]], ["accounting", "chart", "Profit & Reports", ["accounting", "transaction", "reports"]]]],
     [null, [["settings", "gear", "Settings", ["settings"]]]]
   ];
@@ -103,9 +105,14 @@
     accounting: ["Profit & Dues", "Your profit, money to receive and money to pay."],
     transaction: ["Money Book", "Every rupee that came in or went out."],
     reports: ["Sales Report", "Sales by day, product and category. Download as CSV."],
+    hr: ["Employees", "Your staff list and monthly salaries."],
+    attendance: ["Attendance", "Mark who came to work each day."],
+    payroll: ["Payroll", "Monthly salary calculated from attendance. Pay salary and give advances here."],
     settings: ["Settings", "Your password, shop details and service time slots."]
   };
+  const HRTABS = [["hr", "Employees"], ["attendance", "Attendance"], ["payroll", "Payroll"]];
   const TABS = {
+    hr: HRTABS, attendance: HRTABS, payroll: HRTABS,
     purchase: [["purchase", "Purchases"], ["parties", "Suppliers"]], parties: [["purchase", "Purchases"], ["parties", "Suppliers"]],
     accounting: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]], transaction: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]], reports: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]]
   };
@@ -431,6 +438,99 @@
     };
     $("#af").onchange = e => { lg.from = e.target.value; draw(); }; $("#at").onchange = e => { lg.to = e.target.value; draw(); };
     draw();
+  };
+
+  // ---------- HR & payroll ----------
+  const hrq = month => api("/hr?month=" + month);
+  const hs = { date: isoDate(new Date()), month: isoDate(new Date()).slice(0, 7) };
+  const monthName = m => { const [y, mo] = m.split("-"); return new Date(+y, +mo - 1, 1).toLocaleDateString("en-IN", { month: "long", year: "numeric" }); };
+  const num = n => (Math.round(n * 10) / 10).toString();
+
+  views.hr = async v => {
+    let d; try { d = await hrq(hs.month); } catch (e) { return toast(e.message, true); }
+    const emps = d.employees, active = emps.filter(e => e.active !== false);
+    v.innerHTML = `<div class="grid g4" style="margin-bottom:16px"><div class="gk gk-green"><span class="gki">${ICONS.users}</span><div class="l">ACTIVE STAFF</div><div class="v">${active.length}</div><div class="s">${emps.length - active.length} inactive</div></div>
+      <div class="gk gk-purple"><span class="gki">${ICONS.wallet}</span><div class="l">MONTHLY SALARY BILL</div><div class="v">${inr(active.reduce((t, e) => t + e.salary, 0))}</div><div class="s">if everyone works full month</div></div></div>
+      <div class="bar"><span class="sp"></span><button class="btn" id="ne">+ Add employee</button></div>
+      <div class="card tw"><table><tr><th>Name</th><th>Role</th><th>Phone</th><th>Joined</th><th class="r">Monthly salary</th><th>Status</th><th></th></tr>
+      ${emps.map(e => `<tr><td class="b">${esc(e.name)}</td><td>${esc(e.role)}</td><td>${esc(e.phone)}</td><td class="small">${esc(e.joinDate)}</td><td class="r b">${inr(e.salary)}</td><td>${e.active === false ? pill("Inactive") : pill("Active", "ok")}</td><td class="r" style="white-space:nowrap"><button class="btn sec sm" data-ee="${esc(e.id)}">Edit</button> <button class="btn bad sm" data-ed="${esc(e.id)}">Remove</button></td></tr>`).join("") || '<tr><td colspan="7" class="mut">No employees yet. Click "Add employee" to add your first staff member.</td></tr>'}</table></div>`;
+    const form = e0 => {
+      const e = e0 || {};
+      modal(`<h3>${e0 ? "Edit employee" : "Add employee"}</h3><div class="row2"><div><label>Name</label><input id="em_n" value="${esc(e.name)}" maxlength="80"></div><div><label>Role</label><input id="em_r" value="${esc(e.role)}" maxlength="40" placeholder="e.g. Sales, Technician"></div></div>
+        <div class="row3"><div><label>Monthly salary (₹)</label><input id="em_s" type="number" min="1" value="${e.salary || ""}"></div><div><label>Phone</label><input id="em_p" value="${esc(e.phone)}" maxlength="10" inputmode="numeric"></div><div><label>Joining date</label><input id="em_j" type="date" value="${esc(e.joinDate || isoDate(new Date()))}"></div></div>
+        <label style="margin-top:12px"><input type="checkbox" id="em_a" style="width:auto" ${e.active !== false ? "checked" : ""}> Currently working here</label>
+        <div class="bar" style="margin:16px 0 0"><button class="btn" id="em_save">Save</button><button class="btn ghost" id="em_x">Cancel</button></div>`);
+      $("#em_x").onclick = closeModal;
+      $("#em_save").onclick = guard(async () => {
+        const b = { name: $("#em_n").value, role: $("#em_r").value, salary: $("#em_s").value, phone: $("#em_p").value, joinDate: $("#em_j").value, active: $("#em_a").checked };
+        if (e0) await api("/employees/" + e0.id, "PUT", b); else await api("/employees", "POST", b);
+        closeModal(); toast("Saved"); views.hr(v);
+      });
+    };
+    $("#ne").onclick = () => form();
+    $$("[data-ee]").forEach(b => b.onclick = () => form(emps.find(x => x.id === b.dataset.ee)));
+    $$("[data-ed]").forEach(b => b.onclick = guard(async () => { if (!confirm("Remove this employee?")) return; await api("/employees/" + b.dataset.ed, "DELETE"); toast("Removed"); views.hr(v); }));
+  };
+
+  views.attendance = async v => {
+    const month = hs.date.slice(0, 7);
+    let d; try { d = await hrq(month); } catch (e) { return toast(e.message, true); }
+    const act = d.employees.filter(e => e.active !== false);
+    const day = d.attendance[hs.date] || {};
+    const [y, mo] = month.split("-").map(Number), nd = new Date(y, mo, 0).getDate();
+    const L = { Present: "P", Half: "H", Leave: "L", Absent: "A" };
+    v.innerHTML = `<div class="bar"><label style="margin:0">Date</label><input type="date" id="ad" value="${esc(hs.date)}" max="${isoDate(new Date())}"><span class="sp"></span><button class="btn sec" id="allp">Mark all present</button></div>
+      ${act.length ? `<div class="card"><table><tr><th>Employee</th><th>Attendance for ${esc(hs.date)}</th></tr>${act.map(e => `<tr><td class="b">${esc(e.name)}<div class="small mut">${esc(e.role)}</div></td><td><div class="seg">${["Present", "Half", "Leave", "Absent"].map(s => `<button class="segb ${day[e.id] === s ? "on " + s : ""}" data-a="${esc(e.id)}" data-s="${s}">${s === "Half" ? "Half day" : s === "Leave" ? "Paid leave" : s}</button>`).join("")}</div></td></tr>`).join("")}</table>
+      <p class="small mut" style="margin:12px 0 0">Present = full pay, Half day = half pay, Paid leave = full pay, Absent = no pay. Tap again to clear.</p></div>
+      <div class="card" style="margin-top:18px"><h3>${esc(monthName(month))} — attendance sheet</h3><div class="tw"><table class="sheet"><tr><th>Employee</th>${[...Array(nd)].map((_, i) => `<th class="r">${i + 1}</th>`).join("")}</tr>
+      ${act.map(e => `<tr><td class="b" style="white-space:nowrap">${esc(e.name)}</td>${[...Array(nd)].map((_, i) => { const k = `${month}-${String(i + 1).padStart(2, "0")}`, s = (d.attendance[k] || {})[e.id]; return `<td class="r"><span class="dayc ${s || ""}">${s ? L[s] : ""}</span></td>`; }).join("")}</tr>`).join("")}</table></div></div>` : '<div class="card"><p class="mut">No active employees. Add staff in the Employees tab first.</p></div>'}`;
+    $("#ad").onchange = e => { if (e.target.value) { hs.date = e.target.value; views.attendance(v); } };
+    const mark = guard(async marks => { await api("/attendance", "PUT", { date: hs.date, marks }); views.attendance(v); });
+    $$("[data-a]").forEach(b => b.onclick = () => mark({ [b.dataset.a]: day[b.dataset.a] === b.dataset.s ? "" : b.dataset.s }));
+    const ap = $("#allp"); if (ap) ap.onclick = () => mark(Object.fromEntries(act.filter(e => !day[e.id]).map(e => [e.id, "Present"])));
+  };
+
+  views.payroll = async v => {
+    let d; try { d = await hrq(hs.month); } catch (e) { return toast(e.message, true); }
+    const emp = id => d.employees.find(e => e.id === id) || {};
+    const totalNet = d.payroll.reduce((t, r) => t + (r.payment ? r.payment.net : r.net), 0), paid = d.payments.reduce((t, p) => t + p.net, 0);
+    v.innerHTML = `<div class="bar"><label style="margin:0">Month</label><input type="month" id="pm" value="${esc(hs.month)}"><span class="sp"></span><button class="btn sec" id="adv">Give advance</button></div>
+      <div class="grid g4" style="margin-bottom:16px"><div class="gk gk-purple"><span class="gki">${ICONS.wallet}</span><div class="l">TOTAL PAYROLL</div><div class="v">${inr(totalNet)}</div><div class="s">${esc(monthName(hs.month))}</div></div>
+      <div class="gk gk-green"><span class="gki">${ICONS.bill}</span><div class="l">PAID</div><div class="v">${inr(paid)}</div><div class="s">${d.payments.length} salaries</div></div>
+      <div class="gk gk-orange"><span class="gki">${ICONS.inbox}</span><div class="l">PENDING</div><div class="v">${inr(totalNet - paid)}</div><div class="s">${d.payroll.filter(r => !r.payment).length} to pay</div></div></div>
+      <div class="card tw"><table><tr><th>Employee</th><th class="r">Salary</th><th class="r">Days worked</th><th class="r">Earned</th><th class="r">Advances</th><th class="r">Net pay</th><th>Status</th><th></th></tr>
+      ${d.payroll.map(r => { const e = emp(r.empId), p = r.payment; return `<tr><td class="b">${esc(e.name)}<div class="small mut">${esc(e.role)}</div></td><td class="r">${inr(p ? p.salary : e.salary)}</td><td class="r">${num(p ? p.payable : r.payable)} / ${r.days}<div class="small mut">${r.absent} absent</div></td><td class="r">${inr(p ? p.gross : r.gross)}</td><td class="r">${p ? inr(p.advances) : inr(r.advances)}</td><td class="r b">${inr(p ? p.net : r.net)}</td><td>${p ? pill("Paid " + p.payMode, "ok") : pill("Pending", "warn")}</td>
+      <td class="r" style="white-space:nowrap">${p ? `<button class="btn sec sm" data-slip="${esc(p.id)}">Payslip</button> <button class="btn bad sm" data-undo="${esc(p.id)}">Undo</button>` : `<button class="btn sm" data-pay="${esc(r.empId)}">Pay salary</button>`}</td></tr>`; }).join("") || '<tr><td colspan="8" class="mut">No employees yet. Add staff in the Employees tab.</td></tr>'}</table></div>
+      <div class="card" style="margin-top:18px"><h3>Advances given in ${esc(monthName(hs.month))}</h3>${d.advances.length ? `<table>${d.advances.map(a => `<tr><td class="small">${esc(a.date)}</td><td class="b">${esc(a.empName)}</td><td class="small">${esc(a.note)}</td><td class="r b">${inr(a.amount)}</td><td class="r"><button class="btn bad sm" data-radv="${esc(a.id)}">Remove</button></td></tr>`).join("")}</table>` : '<p class="mut">No advances this month. Advances are deducted from salary automatically.</p>'}</div>`;
+    $("#pm").onchange = e => { if (e.target.value) { hs.month = e.target.value; views.payroll(v); } };
+    $("#adv").onclick = () => {
+      const act = d.employees.filter(e => e.active !== false);
+      if (!act.length) return toast("Add an employee first", true);
+      modal(`<h3>Give advance</h3><label>Employee</label><select id="av_e">${act.map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join("")}</select><div class="row3"><div><label>Amount (₹)</label><input id="av_a" type="number" min="1"></div><div><label>Date</label><input id="av_d" type="date" value="${isoDate(new Date())}"></div><div><label>Mode</label><select id="av_m"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank</option></select></div></div><label>Note</label><input id="av_n" maxlength="120">
+        <p class="small mut">The advance is recorded as a Salary expense and deducted from this month's salary.</p><div class="bar" style="margin:14px 0 0"><button class="btn" id="av_s">Save advance</button><button class="btn ghost" id="av_x">Cancel</button></div>`);
+      $("#av_x").onclick = closeModal;
+      $("#av_s").onclick = guard(async () => { await api("/advances", "POST", { empId: $("#av_e").value, amount: $("#av_a").value, date: $("#av_d").value, payMode: $("#av_m").value, note: $("#av_n").value }); closeModal(); toast("Advance saved"); hs.month = $("#av_d").value.slice(0, 7) || hs.month; views.payroll(v); });
+    };
+    $$("[data-radv]").forEach(b => b.onclick = guard(async () => { if (!confirm("Remove this advance?")) return; await api("/advances/" + b.dataset.radv, "DELETE"); toast("Removed"); views.payroll(v); }));
+    $$("[data-pay]").forEach(b => b.onclick = () => {
+      const r = d.payroll.find(x => x.empId === b.dataset.pay), e = emp(r.empId);
+      const unm = r.days - (r.present + r.half + r.leave + r.absent);
+      modal(`<h3>Pay salary — ${esc(e.name)}</h3><table><tr><td>Monthly salary</td><td class="r">${inr(e.salary)}</td></tr><tr><td>Days counted</td><td class="r">${num(r.payable)} of ${r.days}</td></tr><tr><td>Earned</td><td class="r">${inr(r.gross)}</td></tr><tr><td>Less advances</td><td class="r">− ${inr(r.advances)}</td></tr><tr><td class="b">Net to pay</td><td class="r b" style="font-size:18px">${inr(r.net)}</td></tr></table>
+        ${unm > 0 ? `<p class="hint" style="margin-top:10px">${unm} day(s) have no attendance marked and are not paid. Mark attendance first if needed.</p>` : ""}
+        <label>Paid by</label><select id="py_m"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank</option></select>
+        <div class="bar" style="margin:16px 0 0"><button class="btn" id="py_s" ${r.net < 1 ? "disabled" : ""}>Confirm payment</button><button class="btn ghost" id="py_x">Cancel</button></div>`);
+      $("#py_x").onclick = closeModal;
+      $("#py_s").onclick = guard(async () => { await api("/payroll/pay", "POST", { empId: r.empId, month: hs.month, payMode: $("#py_m").value }); closeModal(); toast("Salary paid and recorded in expenses"); views.payroll(v); });
+    });
+    $$("[data-undo]").forEach(b => b.onclick = guard(async () => { if (!confirm("Undo this salary payment? It will also be removed from Expenses.")) return; await api("/payroll/" + b.dataset.undo, "DELETE"); toast("Payment undone"); views.payroll(v); }));
+    $$("[data-slip]").forEach(b => b.onclick = () => {
+      const p = d.payments.find(x => x.id === b.dataset.slip), st = S.settings;
+      modal(`<div id="inv"><h3 style="margin:0">${esc(st.storeName)}</h3><div class="small mut">${esc(st.address)}</div><hr><div class="b" style="font-size:16px">Payslip — ${esc(monthName(p.month))}</div>
+        <div class="small" style="margin:6px 0 10px">Employee: <b>${esc(p.empName)}</b> ${p.role ? "(" + esc(p.role) + ")" : ""}<br>Paid on ${esc(fmtDT(p.paidAt))} by ${esc(p.payMode)}</div>
+        <table><tr><td>Monthly salary</td><td class="r">${inr(p.salary)}</td></tr><tr><td>Days: present ${p.present}, half ${p.half}, paid leave ${p.leave}, absent ${p.absent}</td><td class="r">${num(p.payable)} / ${p.days}</td></tr><tr><td>Earned</td><td class="r">${inr(p.gross)}</td></tr><tr><td>Advances deducted</td><td class="r">− ${inr(p.advances)}</td></tr><tr><td class="b">Net paid</td><td class="r b" style="font-size:18px">${inr(p.net)}</td></tr></table></div>
+        <div class="bar noprint" style="margin:14px 0 0"><button class="btn" id="sp">Print</button><button class="btn ghost" id="sc">Close</button></div>`);
+      $("#sp").onclick = () => window.print(); $("#sc").onclick = closeModal;
+    });
   };
 
   // ---------- deals ----------

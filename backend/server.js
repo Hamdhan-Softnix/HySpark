@@ -597,6 +597,140 @@ async function handleApi(req, res, pathname) {
       }
     }
 
+    // --- HR & payroll: employees, attendance, advances, salary ---
+    const ATT = ["Present", "Half", "Leave", "Absent"];
+    const isMonth = x => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(x || ""));
+    const todayStr = () => new Date().toISOString().slice(0, 10);
+    const MODES = ["Cash", "UPI", "Card", "Bank"];
+    const calcPay = (emp, month, att, advs, pays) => {
+      const [y, mo] = month.split("-").map(Number);
+      const days = new Date(y, mo, 0).getDate();
+      let present = 0, half = 0, leave = 0, absent = 0;
+      for (let d = 1; d <= days; d++) {
+        const key = `${month}-${String(d).padStart(2, "0")}`;
+        const v = (att[key] || {})[emp.id];
+        if (v === "Present") present++; else if (v === "Half") half++; else if (v === "Leave") leave++; else if (v === "Absent") absent++;
+      }
+      const payable = present + half * 0.5 + leave;
+      const gross = Math.round((emp.salary / days) * payable);
+      const advances = advs.filter(a => a.empId === emp.id).reduce((t, a) => t + a.amount, 0);
+      return { days, present, half, leave, absent, payable, gross, advances, net: Math.max(0, gross - advances), payment: pays.find(p => p.empId === emp.id) || null };
+    };
+    if (m === "GET" && pathname === "/api/admin/hr") {
+      const q = new URL(req.url, "http://x").searchParams;
+      const month = isMonth(q.get("month")) ? q.get("month") : todayStr().slice(0, 7);
+      const emps = (await store.getConfig("employees")) || [];
+      const attAll = (await store.getConfig("attendance")) || {};
+      const att = Object.fromEntries(Object.entries(attAll).filter(([d]) => d.startsWith(month)));
+      const advs = ((await store.getConfig("advances")) || []).filter(a => a.date.startsWith(month));
+      const pays = ((await store.getConfig("payroll")) || []).filter(p => p.month === month);
+      const shown = emps.filter(e => e.active !== false || pays.some(p => p.empId === e.id));
+      return send(res, 200, { month, employees: emps, attendance: att, advances: advs, payments: pays, payroll: shown.map(e => ({ empId: e.id, ...calcPay(e, month, att, advs, pays) })) });
+    }
+    if (pathname === "/api/admin/employees" || pathname.startsWith("/api/admin/employees/")) {
+      const emps = (await store.getConfig("employees")) || [];
+      const build = (b, e) => {
+        const name = String(b.name ?? e.name ?? "").trim().slice(0, 80);
+        if (!name) throw new Error("Employee name is required");
+        const salary = amt(b.salary ?? e.salary);
+        if (salary < 1) throw new Error("Enter the monthly salary");
+        const phone = String(b.phone ?? e.phone ?? "").replace(/\D/g, "").slice(-10);
+        if (phone && phone.length !== 10) throw new Error("Phone must be 10 digits");
+        const joinDate = isDate(b.joinDate) ? b.joinDate : (e.joinDate || todayStr());
+        return { ...e, id: e.id || rid(), name, role: String(b.role ?? e.role ?? "").trim().slice(0, 40), phone, salary, joinDate, active: b.active === undefined ? e.active !== false : !!b.active, createdAt: e.createdAt || new Date().toISOString() };
+      };
+      if (m === "POST" && pathname === "/api/admin/employees") {
+        let e; try { e = build(body, {}); } catch (err) { return send(res, 400, { error: err.message }); }
+        emps.push(e); await store.setConfig("employees", emps); return send(res, 201, { employee: e });
+      }
+      if ((mm = pathname.match(/^\/api\/admin\/employees\/([\w-]+)$/))) {
+        const i = emps.findIndex(x => x.id === mm[1]);
+        if (i < 0) return send(res, 404, { error: "Employee not found" });
+        if (m === "PUT") {
+          try { emps[i] = build(body, emps[i]); } catch (err) { return send(res, 400, { error: err.message }); }
+          await store.setConfig("employees", emps); return send(res, 200, { employee: emps[i] });
+        }
+        if (m === "DELETE") {
+          const pays = (await store.getConfig("payroll")) || [];
+          if (pays.some(p => p.empId === mm[1])) return send(res, 409, { error: "This employee has salary records. Mark them inactive instead." });
+          emps.splice(i, 1); await store.setConfig("employees", emps); return send(res, 200, { ok: true });
+        }
+      }
+    }
+    if (m === "PUT" && pathname === "/api/admin/attendance") {
+      if (!isDate(body.date)) return send(res, 400, { error: "Choose a date" });
+      if (body.date > new Date(Date.now() + 864e5).toISOString().slice(0, 10)) return send(res, 400, { error: "You cannot mark attendance for a future date" });
+      const emps = (await store.getConfig("employees")) || [];
+      const att = (await store.getConfig("attendance")) || {};
+      const day = att[body.date] || {};
+      for (const [eid, v] of Object.entries(body.marks || {})) {
+        if (!emps.some(e => e.id === eid)) return send(res, 400, { error: "Unknown employee" });
+        if (v === "" || v === null) delete day[eid];
+        else if (ATT.includes(v)) day[eid] = v;
+        else return send(res, 400, { error: "Invalid attendance status" });
+      }
+      if (Object.keys(day).length) att[body.date] = day; else delete att[body.date];
+      await store.setConfig("attendance", att);
+      return send(res, 200, { ok: true });
+    }
+    if (m === "POST" && pathname === "/api/admin/advances") {
+      const emps = (await store.getConfig("employees")) || [];
+      const emp = emps.find(e => e.id === body.empId);
+      if (!emp) return send(res, 400, { error: "Choose an employee" });
+      const amount = amt(body.amount);
+      if (amount < 1) return send(res, 400, { error: "Enter the advance amount" });
+      const date = isDate(body.date) ? body.date : todayStr();
+      const pays = (await store.getConfig("payroll")) || [];
+      if (pays.some(p => p.empId === emp.id && p.month === date.slice(0, 7))) return send(res, 409, { error: "Salary for that month is already paid" });
+      const payMode = MODES.includes(body.payMode) ? body.payMode : "Cash";
+      const exps = (await store.getConfig("expenses")) || [];
+      const exp = { id: rid(), date, category: "Salary", amount, payMode, note: "Advance - " + emp.name, createdAt: new Date().toISOString() };
+      exps.unshift(exp); await store.setConfig("expenses", exps);
+      const advs = (await store.getConfig("advances")) || [];
+      const adv = { id: rid(), empId: emp.id, empName: emp.name, date, amount, note: String(body.note || "").slice(0, 120), payMode, expenseId: exp.id };
+      advs.unshift(adv); await store.setConfig("advances", advs);
+      return send(res, 201, { advance: adv });
+    }
+    if (m === "DELETE" && (mm = pathname.match(/^\/api\/admin\/advances\/([\w-]+)$/))) {
+      const advs = (await store.getConfig("advances")) || [];
+      const i = advs.findIndex(x => x.id === mm[1]);
+      if (i < 0) return send(res, 404, { error: "Advance not found" });
+      const pays = (await store.getConfig("payroll")) || [];
+      if (pays.some(p => p.empId === advs[i].empId && p.month === advs[i].date.slice(0, 7))) return send(res, 409, { error: "Salary for that month is already paid. Undo the payment first." });
+      const [gone] = advs.splice(i, 1);
+      await store.setConfig("advances", advs);
+      await store.setConfig("expenses", ((await store.getConfig("expenses")) || []).filter(x => x.id !== gone.expenseId));
+      return send(res, 200, { ok: true });
+    }
+    if (m === "POST" && pathname === "/api/admin/payroll/pay") {
+      const emps = (await store.getConfig("employees")) || [];
+      const emp = emps.find(e => e.id === body.empId);
+      if (!emp) return send(res, 400, { error: "Choose an employee" });
+      if (!isMonth(body.month)) return send(res, 400, { error: "Choose a month" });
+      const pays = (await store.getConfig("payroll")) || [];
+      if (pays.some(p => p.empId === emp.id && p.month === body.month)) return send(res, 409, { error: "Salary for this month is already paid" });
+      const att = (await store.getConfig("attendance")) || {};
+      const advs = ((await store.getConfig("advances")) || []).filter(a => a.date.startsWith(body.month));
+      const c = calcPay(emp, body.month, att, advs, []);
+      if (c.net < 1) return send(res, 400, { error: "Nothing to pay: net salary is ₹0. Check attendance and advances." });
+      const payMode = MODES.includes(body.payMode) ? body.payMode : "Cash";
+      const exps = (await store.getConfig("expenses")) || [];
+      const exp = { id: rid(), date: todayStr(), category: "Salary", amount: c.net, payMode, note: `Salary ${body.month} - ${emp.name}`, createdAt: new Date().toISOString() };
+      exps.unshift(exp); await store.setConfig("expenses", exps);
+      const pay = { id: rid(), empId: emp.id, empName: emp.name, role: emp.role, month: body.month, salary: emp.salary, days: c.days, payable: c.payable, present: c.present, half: c.half, leave: c.leave, absent: c.absent, gross: c.gross, advances: c.advances, net: c.net, payMode, paidAt: new Date().toISOString(), expenseId: exp.id };
+      pays.unshift(pay); await store.setConfig("payroll", pays);
+      return send(res, 201, { payment: pay });
+    }
+    if (m === "DELETE" && (mm = pathname.match(/^\/api\/admin\/payroll\/([\w-]+)$/))) {
+      const pays = (await store.getConfig("payroll")) || [];
+      const i = pays.findIndex(x => x.id === mm[1]);
+      if (i < 0) return send(res, 404, { error: "Payment not found" });
+      const [gone] = pays.splice(i, 1);
+      await store.setConfig("payroll", pays);
+      await store.setConfig("expenses", ((await store.getConfig("expenses")) || []).filter(x => x.id !== gone.expenseId));
+      return send(res, 200, { ok: true });
+    }
+
     // --- deals ---
     if (m === "GET" && pathname === "/api/admin/deals") return send(res, 200, { deals: await products.loadDeals(store), types: products.DEAL_TYPES });
     if (m === "POST" && pathname === "/api/admin/deals") {

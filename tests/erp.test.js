@@ -84,6 +84,38 @@ module.exports = async function run(BASE) {
   ok("cost kept on price edit", (await call("PUT", "/api/admin/products/" + cp.id, { price: 350 }, A)).j.product.cost === 120);
   await call("DELETE", "/api/admin/products/" + cp.id, null, A);
 
+  // HR & payroll
+  ok("hr needs admin", (await call("GET", "/api/admin/hr")).s === 401);
+  ok("employee needs name+salary", (await call("POST", "/api/admin/employees", { name: "X" }, A)).s === 400);
+  const em = await call("POST", "/api/admin/employees", { name: "Ravi", role: "Sales", salary: 30000, phone: "9876543210", joinDate: "2026-01-01" }, A);
+  const eid = em.j.employee && em.j.employee.id; ok("employee created", em.s === 201 && !!eid);
+  const mo = "2026-03";
+  const mark = (date, v) => call("PUT", "/api/admin/attendance", { date, marks: { [eid]: v } }, A);
+  ok("attendance bad status rejected", (await mark("2026-03-01", "Holiday")).s === 400);
+  ok("future attendance rejected", (await mark("2099-01-01", "Present")).s === 400);
+  for (let d = 1; d <= 20; d++) await mark(`${mo}-${String(d).padStart(2, "0")}`, "Present");
+  await mark("2026-03-21", "Half"); await mark("2026-03-22", "Leave"); await mark("2026-03-23", "Absent");
+  const hr = (await call("GET", "/api/admin/hr?month=" + mo, null, A)).j;
+  const row = hr.payroll.find(r => r.empId === eid);
+  ok("payroll maths (21.5 of 31 days)", row.payable === 21.5, JSON.stringify(row));
+  ok("gross = salary/days x payable", row.gross === Math.round(30000 / 31 * 21.5), JSON.stringify(row));
+  const av = await call("POST", "/api/admin/advances", { empId: eid, amount: 2000, date: "2026-03-10", payMode: "Cash" }, A);
+  ok("advance saved", av.s === 201);
+  const row2 = (await call("GET", "/api/admin/hr?month=" + mo, null, A)).j.payroll.find(r => r.empId === eid);
+  ok("advance deducted from net", row2.advances === 2000 && row2.net === row2.gross - 2000);
+  const pay = await call("POST", "/api/admin/payroll/pay", { empId: eid, month: mo, payMode: "UPI" }, A);
+  ok("salary paid", pay.s === 201 && pay.j.payment.net === row2.net, JSON.stringify(pay.j));
+  ok("double payment blocked", (await call("POST", "/api/admin/payroll/pay", { empId: eid, month: mo }, A)).s === 409);
+  ok("advance blocked after payment", (await call("POST", "/api/admin/advances", { empId: eid, amount: 100, date: "2026-03-12" }, A)).s === 409);
+  const exps = (await call("GET", "/api/admin/expenses", null, A)).j.expenses;
+  ok("salary + advance appear in expenses", exps.some(x => x.category === "Salary" && x.amount === row2.net) && exps.some(x => x.note === "Advance - Ravi"));
+  ok("employee with payments cannot be deleted", (await call("DELETE", "/api/admin/employees/" + eid, null, A)).s === 409);
+  ok("undo payment", (await call("DELETE", "/api/admin/payroll/" + pay.j.payment.id, null, A)).s === 200);
+  ok("undo removes expense", !(await call("GET", "/api/admin/expenses", null, A)).j.expenses.some(x => x.note === "Salary 2026-03 - Ravi"));
+  const adv2 = (await call("GET", "/api/admin/hr?month=" + mo, null, A)).j.advances[0];
+  ok("advance removable", (await call("DELETE", "/api/admin/advances/" + adv2.id, null, A)).s === 200);
+  ok("employee deletable now", (await call("DELETE", "/api/admin/employees/" + eid, null, A)).s === 200);
+
   // settings + service slots
   const st = await call("PUT", "/api/admin/settings", { slotCapacity: 1, gstin: "33abcde1234f1z5" }, A);
   ok("settings saved", st.s === 200 && st.j.settings.slotCapacity === 1 && st.j.settings.gstin === "33ABCDE1234F1Z5");

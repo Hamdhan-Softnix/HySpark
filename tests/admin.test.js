@@ -19,9 +19,9 @@ module.exports = async function run(BASE) {
   check("wrong password rejected", d.getElementById("toast").textContent.includes("Incorrect"));
   lp().value = "adminpw12"; lf().dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true })); await sleep(2000);
   check("dashboard KPI cards", d.querySelectorAll(".gk").length >= 4);
-  for (const r of ["pos", "parties", "purchase", "expenses", "transaction", "accounting", "deals", "products", "orders", "service", "customers", "reports", "settings"]) {
+  for (const r of ["pos", "hr", "attendance", "payroll", "parties", "purchase", "expenses", "transaction", "accounting", "deals", "products", "orders", "service", "customers", "reports", "settings"]) {
     w.location.hash = r; await sleep(700);
-    check("page renders: " + r, !!d.querySelector("#view h2") && d.querySelector("#view").textContent.length > 40);
+    check("page renders: " + r, !!d.querySelector("#view .ptitle, #view .hello") && d.querySelector("#view").textContent.length > 40);
   }
   w.location.hash = "orders"; await sleep(500);
   check("customer name escaped (no injected <img> in view)", !d.querySelector("#view img[src=x]") && d.body.textContent.includes("<img src=x"));
