@@ -116,6 +116,32 @@ module.exports = async function run(BASE) {
   ok("advance removable", (await call("DELETE", "/api/admin/advances/" + adv2.id, null, A)).s === 200);
   ok("employee deletable now", (await call("DELETE", "/api/admin/employees/" + eid, null, A)).s === 200);
 
+  // attendance & leave management
+  ok("leaves need admin", (await call("GET", "/api/admin/leaves")).s === 401);
+  const le = (await call("POST", "/api/admin/employees", { name: "Leave Tester", salary: 20000 }, A)).j.employee;
+  const lvBody = (o) => ({ empId: le.id, type: "Casual", from: "2026-05-04", to: "2026-05-06", reason: "Family function", ...o });
+  ok("leave needs valid dates", (await call("POST", "/api/admin/leaves", lvBody({ to: "2026-05-01" }), A)).s === 400);
+  ok("leave needs valid type", (await call("POST", "/api/admin/leaves", lvBody({ type: "Holiday" }), A)).s === 400);
+  const l1 = await call("POST", "/api/admin/leaves", lvBody({}), A);
+  ok("leave request created pending", l1.s === 201 && l1.j.leave.status === "Pending" && l1.j.leave.days === 3, JSON.stringify(l1.j));
+  ok("overlapping leave blocked", (await call("POST", "/api/admin/leaves", lvBody({ from: "2026-05-06", to: "2026-05-08" }), A)).s === 409);
+  const ap = await call("PATCH", "/api/admin/leaves/" + l1.j.leave.id, { status: "Approved" }, A);
+  ok("leave approved", ap.s === 200 && ap.j.leave.status === "Approved");
+  const att1 = (await call("GET", "/api/admin/hr?month=2026-05", null, A)).j.attendance;
+  ok("approved leave marks attendance as Leave", ["2026-05-04", "2026-05-05", "2026-05-06"].every(d => (att1[d] || {})[le.id] === "Leave"));
+  const bal = (await call("GET", "/api/admin/leaves?year=2026", null, A)).j.balances.find(b => b.empId === le.id);
+  ok("balance reflects used days", bal.Casual.used === 3 && bal.Casual.left === 9, JSON.stringify(bal));
+  await call("PUT", "/api/admin/leave-policy", { Casual: 4, Sick: 6 }, A);
+  const big = await call("POST", "/api/admin/leaves", lvBody({ from: "2026-06-01", to: "2026-06-03", approve: true }), A);
+  ok("cannot approve beyond balance", big.s === 409 && /Not enough/.test(big.j.error), JSON.stringify(big.j));
+  const un = await call("POST", "/api/admin/leaves", lvBody({ type: "Unpaid", from: "2026-06-01", to: "2026-06-02", approve: true }), A);
+  ok("unpaid leave marks absent", un.s === 201 && (await call("GET", "/api/admin/hr?month=2026-06", null, A)).j.attendance["2026-06-01"][le.id] === "Absent");
+  ok("reject approved leave reverts attendance", (await call("PATCH", "/api/admin/leaves/" + l1.j.leave.id, { status: "Rejected" }, A)).s === 200 && !((await call("GET", "/api/admin/hr?month=2026-05", null, A)).j.attendance["2026-05-04"] || {})[le.id]);
+  ok("delete leave", (await call("DELETE", "/api/admin/leaves/" + un.j.leave.id, null, A)).s === 200 && !((await call("GET", "/api/admin/hr?month=2026-06", null, A)).j.attendance["2026-06-01"] || {})[le.id]);
+  await call("PUT", "/api/admin/leave-policy", { Casual: 12, Sick: 6 }, A);
+  await call("DELETE", "/api/admin/leaves/" + l1.j.leave.id, null, A);
+  await call("DELETE", "/api/admin/employees/" + le.id, null, A);
+
   // settings + service slots
   const st = await call("PUT", "/api/admin/settings", { slotCapacity: 1, gstin: "33abcde1234f1z5" }, A);
   ok("settings saved", st.s === 200 && st.j.settings.slotCapacity === 1 && st.j.settings.gstin === "33ABCDE1234F1Z5");

@@ -80,6 +80,7 @@
     wallet: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 7l2-3h12v3M16 14h2"/></svg>',
     chart: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16h16"/><path d="M8 16V11M12 16V7M16 16v-3"/></svg>',
     team: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/></svg>',
+    calendar: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
     gear: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>'
   };
   // [first route, icon, label, all routes that light it up]
@@ -87,7 +88,7 @@
     [null, [["dashboard", "home", "Home", ["dashboard"]], ["pos", "bill", "New Sale", ["pos"]], ["orders", "cart", "Orders", ["orders"]], ["service", "wrench", "Service Bookings", ["service"]]]],
     ["SHOP", [["products", "box", "Products & Stock", ["products"]], ["deals", "tag", "Offers", ["deals"]], ["customers", "users", "Customers", ["customers"]]]],
     ["BUYING", [["purchase", "inbox", "Purchases & Suppliers", ["purchase", "parties"]]]],
-    ["TEAM", [["hr", "team", "HR & Payroll", ["hr", "attendance", "payroll"]]]],
+    ["TEAM", [["hr", "team", "HR & Payroll", ["hr", "attendance", "payroll"]], ["attreport", "calendar", "Attendance & Leave", ["attreport", "leave", "balance"]]]],
     ["MONEY", [["expenses", "wallet", "Expenses", ["expenses"]], ["accounting", "chart", "Profit & Reports", ["accounting", "transaction", "reports"]]]],
     [null, [["settings", "gear", "Settings", ["settings"]]]]
   ];
@@ -108,10 +109,15 @@
     hr: ["Employees", "Your staff list and monthly salaries."],
     attendance: ["Attendance", "Mark who came to work each day."],
     payroll: ["Payroll", "Monthly salary calculated from attendance. Pay salary and give advances here."],
+    attreport: ["Attendance & Leave", "Who is in today, monthly attendance report and leave overview."],
+    leave: ["Leave Requests", "Approve or reject leave. Approved leave is marked in attendance automatically."],
+    balance: ["Leave Balance", "Yearly leave allowed and used by each employee."],
     settings: ["Settings", "Your password, shop details and service time slots."]
   };
   const HRTABS = [["hr", "Employees"], ["attendance", "Attendance"], ["payroll", "Payroll"]];
+  const LVTABS = [["attreport", "Overview"], ["leave", "Leave Requests"], ["balance", "Leave Balance"]];
   const TABS = {
+    attreport: LVTABS, leave: LVTABS, balance: LVTABS,
     hr: HRTABS, attendance: HRTABS, payroll: HRTABS,
     purchase: [["purchase", "Purchases"], ["parties", "Suppliers"]], parties: [["purchase", "Purchases"], ["parties", "Suppliers"]],
     accounting: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]], transaction: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]], reports: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]]
@@ -164,15 +170,8 @@
     ].filter(x => x[0]);
     const upcoming = S.tickets.filter(t => t.date >= today && !["Completed", "Cancelled"].includes(t.status)).sort((a, b) => (a.date + a.slot).localeCompare(b.date + b.slot)).slice(0, 4);
     const hr = new Date().getHours(), hi = hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
-    const steps = [
-      [!!(S.settings.address && S.settings.phone), "Add your shop address and phone", "settings", "Open Settings"],
-      [S.parties.length > 0, "Add your first supplier", "parties", "Add supplier"],
-      [S.orders.length > 0, "Make your first sale", "pos", "New sale"]
-    ];
-    const pending = steps.filter(x => !x[0]);
     v.innerHTML = `<div class="hello"><div><div class="hi">${hi}</div><div class="hsub">${esc(S.settings.storeName)} &middot; ${new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</div></div>
       <div class="bar" style="margin:0"><a class="btn" href="#pos">New sale</a><a class="btn sec" href="#service">Book service</a><a class="btn sec" href="#products">Add product</a></div></div>
-      ${pending.length ? `<div class="start"><b>Getting started</b> <span class="mut">(${steps.length - pending.length} of ${steps.length} done)</span>${steps.map(([ok, t, h, l]) => `<div class="step ${ok ? "done" : ""}"><span class="tick">${ok ? "&#10003;" : ""}</span><span>${esc(t)}</span>${ok ? "" : `<a class="btn sm" href="#${h}">${l}</a>`}</div>`).join("")}</div>` : ""}
       <div class="grid g4">
         <div class="gk gk-green"><span class="gki">${ICONS.chart}</span><div class="l">TODAY'S SALES</div><div class="v">${inr(sm.salesToday)}</div><div class="s">${sm.ordersToday} order(s) today</div></div>
         <div class="gk gk-purple"><span class="gki">${ICONS.bill}</span><div class="l">THIS MONTH</div><div class="v">${inr(sm.salesMonth)}</div><div class="s">Expenses ${inr(sm.expensesMonth)}</div></div>
@@ -531,6 +530,79 @@
         <div class="bar noprint" style="margin:14px 0 0"><button class="btn" id="sp">Print</button><button class="btn ghost" id="sc">Close</button></div>`);
       $("#sp").onclick = () => window.print(); $("#sc").onclick = closeModal;
     });
+  };
+
+  // ---------- attendance & leave management ----------
+  const lvq = year => api("/leaves?year=" + year);
+  const lstat = s => (s === "Approved" ? "ok" : s === "Rejected" ? "bad" : "warn");
+  const lf = { status: "" };
+
+  views.attreport = async v => {
+    const today = isoDate(new Date()), month = hs.month || today.slice(0, 7);
+    let d, lv;
+    try { [d, lv] = await Promise.all([hrq(month), lvq(month.slice(0, 4))]); } catch (e) { return toast(e.message, true); }
+    const act = d.employees.filter(e => e.active !== false);
+    let td = d.attendance[today];
+    if (month !== today.slice(0, 7)) { try { td = (await hrq(today.slice(0, 7))).attendance[today]; } catch (_) { } }
+    td = td || {};
+    const cnt = k => act.filter(e => td[e.id] === k).length, unmarked = act.filter(e => !td[e.id]).length;
+    const pending = lv.leaves.filter(l => l.status === "Pending");
+    const upcoming = lv.leaves.filter(l => l.status === "Approved" && l.to >= today).sort((a, b) => a.from.localeCompare(b.from)).slice(0, 6);
+    const [y, mo] = month.split("-").map(Number), nd = new Date(y, mo, 0).getDate();
+    const elapsed = month === today.slice(0, 7) ? +today.slice(8) : month < today.slice(0, 7) ? nd : 0;
+    const rows = act.map(e => {
+      const r = { present: 0, half: 0, leave: 0, absent: 0 };
+      Object.entries(d.attendance).forEach(([day, marks]) => { if (day > today) return; const m = marks[e.id]; if (m === "Present") r.present++; else if (m === "Half") r.half++; else if (m === "Leave") r.leave++; else if (m === "Absent") r.absent++; });
+      const worked = r.present + r.half * 0.5 + r.leave, marked = r.present + r.half + r.leave + r.absent;
+      return { name: e.name, role: e.role, present: r.present, half: r.half, leave: r.leave, absent: r.absent, unmarked: Math.max(0, elapsed - marked), pct: elapsed ? Math.min(100, Math.round(worked / elapsed * 100)) : 0 };
+    });
+    v.innerHTML = `<div class="grid g4" style="margin-bottom:6px"><div class="gk gk-green"><span class="gki">${ICONS.users}</span><div class="l">PRESENT TODAY</div><div class="v">${cnt("Present") + cnt("Half")}</div><div class="s">${cnt("Half")} on half day</div></div>
+      <div class="gk gk-purple"><span class="gki">${ICONS.tag}</span><div class="l">ON LEAVE TODAY</div><div class="v">${cnt("Leave")}</div><div class="s">paid leave</div></div>
+      <div class="gk gk-red"><span class="gki">${ICONS.wrench}</span><div class="l">ABSENT TODAY</div><div class="v">${cnt("Absent")}</div><div class="s">${act.length} active staff</div></div>
+      <div class="gk gk-orange"><span class="gki">${ICONS.inbox}</span><div class="l">NOT MARKED YET</div><div class="v">${unmarked}</div><div class="s"><a href="#attendance" style="color:#fff;text-decoration:underline">Mark today's attendance</a></div></div></div>
+      ${pending.length ? `<div class="start" style="margin-top:14px;border-left-color:#f59e0b"><b>${pending.length} leave request(s) waiting for your decision</b> <a class="btn sm" href="#leave" style="margin-left:10px">Review</a></div>` : ""}
+      <div class="grid g2" style="margin-top:18px"><div class="card"><h3>Upcoming &amp; current leaves</h3>${upcoming.length ? upcoming.map(l => `<div class="srow"><div class="grow"><div class="b">${esc(l.empName)}</div><div class="small mut">${esc(l.type)} leave &middot; ${l.days} day(s)</div></div><div class="r small"><b>${esc(l.from)}</b>${l.to !== l.from ? "<br>to " + esc(l.to) : ""}</div></div>`).join("") : '<p class="mut" style="padding:14px 0;text-align:center">No approved leaves coming up.</p>'}<a class="more" href="#leave">All leave requests →</a></div>
+      <div class="card"><h3>How to read this</h3><p class="small mut" style="margin:0 0 8px">Attendance % = (present days + half days x 0.5 + paid leave) out of the days passed in the month.</p><p class="small mut" style="margin:0">Approved leaves are marked in attendance automatically: Casual and Sick leave count as paid leave, Unpaid leave counts as absent.</p></div></div>
+      <div class="card" style="margin-top:18px"><div class="bar" style="margin-bottom:10px"><h3 style="margin:0">Monthly report</h3><span class="sp"></span><input type="month" id="rm" value="${esc(month)}"><button class="btn ghost" id="rc">Export CSV</button></div>
+      <div class="tw"><table><tr><th>Employee</th><th class="r">Present</th><th class="r">Half day</th><th class="r">Paid leave</th><th class="r">Absent</th><th class="r">Not marked</th><th class="r">Attendance</th></tr>
+      ${rows.map(r => `<tr><td class="b">${esc(r.name)}<div class="small mut">${esc(r.role)}</div></td><td class="r">${r.present}</td><td class="r">${r.half}</td><td class="r">${r.leave}</td><td class="r">${r.absent}</td><td class="r">${r.unmarked ? pill(String(r.unmarked), "warn") : 0}</td><td class="r b">${r.pct}%</td></tr>`).join("") || '<tr><td colspan="7" class="mut">No active employees yet. Add staff in HR &amp; Payroll.</td></tr>'}</table></div></div>`;
+    $("#rm").onchange = e => { if (e.target.value) { hs.month = e.target.value; views.attreport(v); } };
+    $("#rc").onclick = () => csv(`attendance-${month}.csv`, [["Employee", "Role", "Present", "Half day", "Paid leave", "Absent", "Not marked", "Attendance %"], ...rows.map(r => [r.name, r.role, r.present, r.half, r.leave, r.absent, r.unmarked, r.pct])]);
+  };
+
+  views.leave = async v => {
+    let d; try { d = await lvq(isoDate(new Date()).slice(0, 4)); } catch (e) { return toast(e.message, true); }
+    const list = d.leaves.filter(l => !lf.status || l.status === lf.status);
+    v.innerHTML = `<div class="bar"><select id="lfs"><option value="">All requests</option>${["Pending", "Approved", "Rejected"].map(s => `<option ${lf.status === s ? "selected" : ""}>${s}</option>`).join("")}</select><span class="sp"></span><button class="btn" id="nl">+ New leave</button></div>
+      <div class="card tw"><table><tr><th>Employee</th><th>Type</th><th>Dates</th><th class="r">Days</th><th>Reason</th><th>Status</th><th></th></tr>
+      ${list.map(l => `<tr><td class="b">${esc(l.empName)}</td><td>${esc(l.type)}</td><td class="small">${esc(l.from)}${l.to !== l.from ? " → " + esc(l.to) : ""}</td><td class="r">${l.days}</td><td class="small">${esc(l.reason)}</td><td>${pill(l.status, lstat(l.status))}</td>
+      <td class="r" style="white-space:nowrap">${l.status === "Pending" ? `<button class="btn sm" data-lv="${esc(l.id)}" data-to="Approved">Approve</button> <button class="btn bad sm" data-lv="${esc(l.id)}" data-to="Rejected">Reject</button>` : `<button class="btn sec sm" data-lv="${esc(l.id)}" data-to="Pending">Undo</button>`} <button class="btn bad sm" data-ld="${esc(l.id)}">Delete</button></td></tr>`).join("") || '<tr><td colspan="7" class="mut">No leave requests. Click "New leave" when a staff member asks for leave.</td></tr>'}</table></div>`;
+    $("#lfs").onchange = e => { lf.status = e.target.value; views.leave(v); };
+    $$("[data-lv]").forEach(b => b.onclick = guard(async () => { await api("/leaves/" + b.dataset.lv, "PATCH", { status: b.dataset.to }); toast("Updated"); views.leave(v); }));
+    $$("[data-ld]").forEach(b => b.onclick = guard(async () => { if (!confirm("Delete this leave? Attendance marks it made will be removed.")) return; await api("/leaves/" + b.dataset.ld, "DELETE"); toast("Deleted"); views.leave(v); }));
+    $("#nl").onclick = async () => {
+      let hd; try { hd = await hrq(isoDate(new Date()).slice(0, 7)); } catch (e) { return toast(e.message, true); }
+      const act = hd.employees.filter(e => e.active !== false);
+      if (!act.length) return toast("Add an employee first", true);
+      modal(`<h3>New leave</h3><label>Employee</label><select id="lv_e">${act.map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join("")}</select>
+        <div class="row3"><div><label>Type</label><select id="lv_t"><option value="Casual">Casual (paid)</option><option value="Sick">Sick (paid)</option><option value="Unpaid">Unpaid</option></select></div><div><label>From</label><input id="lv_f" type="date" value="${isoDate(new Date())}"></div><div><label>To</label><input id="lv_to" type="date" value="${isoDate(new Date())}"></div></div>
+        <label>Reason</label><input id="lv_r" maxlength="200" placeholder="Optional">
+        <label style="margin-top:12px"><input type="checkbox" id="lv_a" style="width:auto" checked> Approve now (marks attendance automatically)</label>
+        <div class="bar" style="margin:16px 0 0"><button class="btn" id="lv_s">Save</button><button class="btn ghost" id="lv_x">Cancel</button></div>`);
+      $("#lv_x").onclick = closeModal;
+      $("#lv_f").onchange = () => { if ($("#lv_to").value < $("#lv_f").value) $("#lv_to").value = $("#lv_f").value; };
+      $("#lv_s").onclick = guard(async () => { await api("/leaves", "POST", { empId: $("#lv_e").value, type: $("#lv_t").value, from: $("#lv_f").value, to: $("#lv_to").value, reason: $("#lv_r").value, approve: $("#lv_a").checked }); closeModal(); toast("Leave saved"); views.leave(v); });
+    };
+  };
+
+  views.balance = async v => {
+    const year = isoDate(new Date()).slice(0, 4);
+    let d; try { d = await lvq(year); } catch (e) { return toast(e.message, true); }
+    v.innerHTML = `<div class="grid g2"><div class="card"><h3>Yearly leave policy (${esc(year)})</h3><div class="row2"><div><label>Casual leave days / year</label><input id="pc" type="number" min="0" value="${d.policy.Casual}"></div><div><label>Sick leave days / year</label><input id="ps" type="number" min="0" value="${d.policy.Sick}"></div></div>
+      <button class="btn" id="pp" style="margin-top:14px">Save policy</button><p class="small mut" style="margin-top:10px">Casual and Sick leave are paid. Unpaid leave has no limit and is not paid. Leave cannot be approved beyond the balance.</p></div></div>
+      <div class="card tw" style="margin-top:18px"><h3>Leave balance — ${esc(year)}</h3><table><tr><th>Employee</th><th class="r">Casual (used / total)</th><th class="r">Casual left</th><th class="r">Sick (used / total)</th><th class="r">Sick left</th><th class="r">Unpaid taken</th></tr>
+      ${d.balances.map(b => `<tr><td class="b">${esc(b.name)}<div class="small mut">${esc(b.role)}</div></td><td class="r">${b.Casual.used} / ${b.Casual.quota}</td><td class="r b">${b.Casual.left}</td><td class="r">${b.Sick.used} / ${b.Sick.quota}</td><td class="r b">${b.Sick.left}</td><td class="r">${b.unpaid}</td></tr>`).join("") || '<tr><td colspan="6" class="mut">No active employees yet.</td></tr>'}</table></div>`;
+    $("#pp").onclick = guard(async () => { await api("/leave-policy", "PUT", { Casual: $("#pc").value, Sick: $("#ps").value }); toast("Policy saved"); views.balance(v); });
   };
 
   // ---------- deals ----------

@@ -731,6 +731,102 @@ async function handleApi(req, res, pathname) {
       return send(res, 200, { ok: true });
     }
 
+    // --- leave management ---
+    const LEAVE_TYPES = ["Casual", "Sick", "Unpaid"];
+    const getPolicy = async () => ({ Casual: 12, Sick: 6, ...((await store.getConfig("leavePolicy")) || {}) });
+    const datesBetween = (a, b) => { const out = []; let d = new Date(a + "T00:00:00Z"); const e = new Date(b + "T00:00:00Z"); while (d <= e) { out.push(d.toISOString().slice(0, 10)); d = new Date(d.getTime() + 864e5); } return out; };
+    const paidMonthsOf = async (empId, dates) => { const pays = (await store.getConfig("payroll")) || []; return [...new Set(dates.map(d => d.slice(0, 7)))].filter(mo => pays.some(p => p.empId === empId && p.month === mo)); };
+    const usedDays = (leaves, empId, type, year, exceptId) => leaves.filter(l => l.empId === empId && l.type === type && l.status === "Approved" && l.from.slice(0, 4) === String(year) && l.id !== exceptId).reduce((t, l) => t + l.days, 0);
+    const leaveStatus = l => (l.type === "Unpaid" ? "Absent" : "Leave");
+    const applyLeave = async l => {
+      const att = (await store.getConfig("attendance")) || {};
+      l.marked = [];
+      for (const d of datesBetween(l.from, l.to)) {
+        const cur = (att[d] || {})[l.empId];
+        if (cur === "Present" || cur === "Half") continue; // already worked that day
+        (att[d] = att[d] || {})[l.empId] = leaveStatus(l); l.marked.push(d);
+      }
+      await store.setConfig("attendance", att);
+    };
+    const revertLeave = async l => {
+      const att = (await store.getConfig("attendance")) || {};
+      for (const d of l.marked || []) { if (att[d] && att[d][l.empId] === leaveStatus(l)) { delete att[d][l.empId]; if (!Object.keys(att[d]).length) delete att[d]; } }
+      l.marked = [];
+      await store.setConfig("attendance", att);
+    };
+    // returns an error message, or null when the leave was approved
+    const approveLeave = async (l, leaves) => {
+      const locked = await paidMonthsOf(l.empId, datesBetween(l.from, l.to));
+      if (locked.length) return `Salary for ${locked.join(", ")} is already paid. Undo that payment first.`;
+      if (l.type !== "Unpaid") {
+        const quota = (await getPolicy())[l.type] || 0, used = usedDays(leaves, l.empId, l.type, l.from.slice(0, 4), l.id);
+        if (used + l.days > quota) return `Not enough ${l.type} leave. ${Math.max(0, quota - used)} day(s) left this year.`;
+      }
+      await applyLeave(l);
+      l.status = "Approved"; l.decidedAt = new Date().toISOString();
+      return null;
+    };
+    if (m === "GET" && pathname === "/api/admin/leaves") {
+      const q = new URL(req.url, "http://x").searchParams;
+      const year = /^\d{4}$/.test(q.get("year") || "") ? q.get("year") : todayStr().slice(0, 4);
+      const leaves = (await store.getConfig("leaves")) || [];
+      const policy = await getPolicy();
+      const emps = ((await store.getConfig("employees")) || []).filter(e => e.active !== false);
+      const balances = emps.map(e => {
+        const row = { empId: e.id, name: e.name, role: e.role, unpaid: usedDays(leaves, e.id, "Unpaid", year) };
+        for (const t of ["Casual", "Sick"]) { const used = usedDays(leaves, e.id, t, year); row[t] = { quota: policy[t], used, left: Math.max(0, policy[t] - used) }; }
+        return row;
+      });
+      return send(res, 200, { year, leaves, policy, balances, types: LEAVE_TYPES });
+    }
+    if (m === "PUT" && pathname === "/api/admin/leave-policy") {
+      const p = { Casual: Math.max(0, Math.min(365, parseInt(body.Casual, 10) || 0)), Sick: Math.max(0, Math.min(365, parseInt(body.Sick, 10) || 0)) };
+      await store.setConfig("leavePolicy", p);
+      return send(res, 200, { policy: p });
+    }
+    if (m === "POST" && pathname === "/api/admin/leaves") {
+      const emp = ((await store.getConfig("employees")) || []).find(e => e.id === body.empId);
+      if (!emp) return send(res, 400, { error: "Choose an employee" });
+      if (!LEAVE_TYPES.includes(body.type)) return send(res, 400, { error: "Choose a leave type" });
+      if (!isDate(body.from) || !isDate(body.to) || body.to < body.from) return send(res, 400, { error: "Choose valid From and To dates" });
+      const days = datesBetween(body.from, body.to).length;
+      if (days > 60) return send(res, 400, { error: "A single leave can be at most 60 days" });
+      const leaves = (await store.getConfig("leaves")) || [];
+      const overlap = leaves.find(l => l.empId === emp.id && ["Pending", "Approved"].includes(l.status) && !(body.to < l.from || body.from > l.to));
+      if (overlap) return send(res, 409, { error: `${emp.name} already has a leave from ${overlap.from} to ${overlap.to}` });
+      const l = { id: rid(), empId: emp.id, empName: emp.name, type: body.type, from: body.from, to: body.to, days, reason: String(body.reason || "").trim().slice(0, 200), status: "Pending", createdAt: new Date().toISOString(), marked: [] };
+      if (body.approve) { const err = await approveLeave(l, leaves); if (err) return send(res, 409, { error: err }); }
+      leaves.unshift(l); await store.setConfig("leaves", leaves);
+      return send(res, 201, { leave: l });
+    }
+    if ((mm = pathname.match(/^\/api\/admin\/leaves\/([\w-]+)$/))) {
+      const leaves = (await store.getConfig("leaves")) || [];
+      const l = leaves.find(x => x.id === mm[1]);
+      if (!l) return send(res, 404, { error: "Leave not found" });
+      if (m === "PATCH") {
+        const to = body.status;
+        if (!["Pending", "Approved", "Rejected"].includes(to)) return send(res, 400, { error: "Invalid status" });
+        if (l.status === "Approved" && to !== "Approved") {
+          const locked = await paidMonthsOf(l.empId, l.marked || []);
+          if (locked.length) return send(res, 409, { error: `Salary for ${locked.join(", ")} is already paid. Undo that payment first.` });
+          await revertLeave(l);
+        }
+        if (to === "Approved" && l.status !== "Approved") { const err = await approveLeave(l, leaves); if (err) return send(res, 409, { error: err }); }
+        l.status = to; l.decidedAt = new Date().toISOString(); if (body.note !== undefined) l.note = String(body.note).slice(0, 200);
+        await store.setConfig("leaves", leaves);
+        return send(res, 200, { leave: l });
+      }
+      if (m === "DELETE") {
+        if (l.status === "Approved") {
+          const locked = await paidMonthsOf(l.empId, l.marked || []);
+          if (locked.length) return send(res, 409, { error: `Salary for ${locked.join(", ")} is already paid. Undo that payment first.` });
+          await revertLeave(l);
+        }
+        await store.setConfig("leaves", leaves.filter(x => x.id !== l.id));
+        return send(res, 200, { ok: true });
+      }
+    }
+
     // --- deals ---
     if (m === "GET" && pathname === "/api/admin/deals") return send(res, 200, { deals: await products.loadDeals(store), types: products.DEAL_TYPES });
     if (m === "POST" && pathname === "/api/admin/deals") {
