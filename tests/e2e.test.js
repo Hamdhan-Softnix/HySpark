@@ -79,6 +79,17 @@ module.exports = async function run(BASE, RZP_SECRET) {
   d.querySelector("[data-pay-order]").click(); await sleep(1500);
   check("Pay Now completes payment", !d.querySelector("[data-pay-order]") && (text().match(/Paid online/g) || []).length === 2);
 
+  // --- Buy button = direct purchase (cart untouched) ---
+  await go("cart"); const cartBefore = d.querySelectorAll(".cart-item-card").length;
+  await go("product/iphone-16-pro"); d.getElementById("pdp-buy-now").click(); await sleep(500);
+  check("Buy goes to checkout, not cart", w.location.hash === "#checkout" && text().includes("Buy Now"));
+  check("checkout has only the bought item", d.querySelectorAll(".cart-item-card").length === 1);
+  d.querySelector("[data-pay-method=store]").click(); await sleep(200);
+  d.getElementById("place-order-btn").click(); await sleep(1500);
+  check("Buy places the order directly", w.location.hash === "#orders" && text().includes("Pay at store"));
+  await go("cart");
+  check("Buy did not touch the cart", d.querySelectorAll(".cart-item-card").length === cartBefore);
+
   // --- Repair booking goes through server ---
   await go("book-repair");
   submit(d.getElementById("full-repair-form")); await sleep(1200);

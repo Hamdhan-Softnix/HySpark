@@ -269,6 +269,16 @@
     return Math.round((model.base * cond.multiplier) / 100) * 100;
   }
 
+  const isCheckout = () => getRoute().route === "checkout";
+  const screenItems = () => (isCheckout() ? (ui.buyNow ? [ui.buyNow] : []) : state.cart);
+  // Buy button: go straight to checkout with just this item (the cart is not touched)
+  function buyNow(item) {
+    const sp = DATA.products.find(x => x.id === item.productId);
+    if (sp && sp.stock === 0) { toast("Sorry, this item is out of stock"); return; }
+    ui.buyNow = { ...item, qty: 1 };
+    navigate("checkout");
+  }
+
   function addToCartItem(item) {
     const sp = DATA.products.find(x => x.id === item.productId);
     if (sp && sp.stock === 0) { toast("Sorry, this item is out of stock"); return; }
@@ -1071,24 +1081,26 @@
 
   // ---------- 9. CART ----------
   function renderCart() {
-    const count = getCartCount();
-    const subtotal = state.cart.reduce((s, item) => s + item.price * item.qty, 0);
+    const items = screenItems(), co = isCheckout();
+    if (co && !items.length) { setTimeout(() => navigate("home"), 0); return ""; }
+    const count = items.reduce((t, i) => t + i.qty, 0);
+    const subtotal = items.reduce((s, item) => s + item.price * item.qty, 0);
     const bankOffer = subtotal > 0 ? 3000 : 0;
     const exchangeOff = subtotal > 0 ? Math.min(state.exchangeCredit || 0, Math.max(0, subtotal - bankOffer)) : 0;
     const total = Math.max(0, subtotal - bankOffer - exchangeOff);
-    const hasAdapter = state.cart.some(i => i.productId === "apple-20w-charger");
+    const hasAdapter = !co && state.cart.some(i => i.productId === "apple-20w-charger");
 
     return `
       ${renderHeader("cart", { showSearch: false })}
       <main class="container page-main">
         <div style="display:flex;align-items:baseline;justify-content:space-between;">
-          <h1 class="h1-page">My Cart</h1>
+          <h1 class="h1-page">${co ? "Buy Now" : "My Cart"}</h1>
           <span style="font-weight:600;font-size:14px;color:var(--text-secondary);">${count} ${count === 1 ? "item" : "items"}</span>
         </div>
 
         <div class="split-12">
           <div class="col-span-7" style="display:flex;flex-direction:column;gap:16px;">
-            ${state.cart.length ? state.cart.map(item => `
+            ${items.length ? items.map(item => `
               <section class="cart-item-card">
                 <div class="cart-thumb">
                   <img src="${esc(item.image)}" alt="${esc(item.name)}" />
@@ -1189,7 +1201,7 @@
                 <span class="subtext-sm">Cash / UPI / Card when you collect</span>
               </button>
             </div>
-            <button type="button" id="place-order-btn" class="btn-primary btn-lg" style="margin-top:8px;" ${state.cart.length ? "" : "disabled"}>
+            <button type="button" id="place-order-btn" class="btn-primary btn-lg" style="margin-top:8px;" ${items.length ? "" : "disabled"}>
               <span>${ui.payMethod === "online" && appConfig.razorpayKeyId ? "Pay" : "Place Order"} — ${formatINR(total)}</span>
               <img src="${DATA.assets.arrowWhiteCart}" alt="" style="width:16px;height:16px;" />
             </button>
@@ -1844,7 +1856,7 @@
     if (!app) return;
 
     // Route guards (run before rendering so protected pages never flash)
-    const PROTECTED_ROUTES = ["account", "orders", "repair-tickets", "saved-addresses", "emi-payments", "cart"];
+    const PROTECTED_ROUTES = ["account", "orders", "repair-tickets", "saved-addresses", "emi-payments", "cart", "checkout"];
     if (state.user.loggedIn && (route === "login" || route === "signup")) { navigate("home"); return; }
     if (!state.user.loggedIn && PROTECTED_ROUTES.includes(route)) { navigate("login"); return; }
 
@@ -1859,6 +1871,7 @@
       case "service": html = renderService(); break;
       case "book-repair": html = renderBookRepair(); break;
       case "cart": html = renderCart(); break;
+      case "checkout": html = renderCart(); break;
       case "account": html = renderAccount(); break;
       case "orders": html = renderOrders(); break;
       case "repair-tickets": html = renderRepairTickets(); break;
@@ -1915,7 +1928,7 @@
         if (!p) return;
         const f = (p.finishes && p.finishes[0]?.fullName) || "Standard";
         const s = (p.storages && p.storages[0]?.size) || "Standard";
-        addToCartItem({
+        buyNow({
           key: `${p.id}|${f}|${s}`,
           productId: p.id,
           brand: p.brand.toUpperCase(),
@@ -1976,13 +1989,13 @@
     });
     const pdpAdd = document.getElementById("pdp-add-cart");
     const pdpBuy = document.getElementById("pdp-buy-now");
-    function handlePdpCart(goToCart) {
+    function handlePdpCart(buy) {
       const pid = (pdpAdd || pdpBuy).dataset.pid;
       const p = allProducts().find(x => x.id === pid);
       if (!p) return;
       const fn = p.finishes[Math.min(ui.pdpFinishIdx, p.finishes.length - 1)];
       const st = p.storages[Math.min(ui.pdpStorageIdx, p.storages.length - 1)];
-      addToCartItem({
+      (buy ? buyNow : addToCartItem)({
         key: `${p.id}|${fn.fullName}|${st.size}`,
         productId: p.id,
         brand: p.brand.toUpperCase(),
@@ -1991,7 +2004,6 @@
         price: st.price,
         image: p.imageHome
       });
-      if (goToCart) navigate("cart");
     }
     if (pdpAdd) pdpAdd.addEventListener("click", () => handlePdpCart(false));
     if (pdpBuy) pdpBuy.addEventListener("click", () => handlePdpCart(true));
@@ -2118,17 +2130,17 @@
     // Cart controls
     document.querySelectorAll("[data-qty-dec]").forEach(btn => {
       btn.addEventListener("click", () => {
-        const idx = state.cart.findIndex(c => c.key === btn.dataset.qtyDec);
+        const list = screenItems(), idx = list.findIndex(c => c.key === btn.dataset.qtyDec);
         if (idx === -1) return;
-        state.cart[idx].qty -= 1;
-        if (state.cart[idx].qty <= 0) state.cart.splice(idx, 1);
+        list[idx].qty -= 1;
+        if (list[idx].qty <= 0) { if (isCheckout()) { ui.buyNow = null; navigate("home"); return; } list.splice(idx, 1); }
         saveState();
         render();
       });
     });
     document.querySelectorAll("[data-qty-inc]").forEach(btn => {
       btn.addEventListener("click", () => {
-        const item = state.cart.find(c => c.key === btn.dataset.qtyInc);
+        const item = screenItems().find(c => c.key === btn.dataset.qtyInc);
         if (!item) return;
         item.qty += 1;
         saveState();
@@ -2162,19 +2174,20 @@
     const placeOrderBtn = document.getElementById("place-order-btn");
     if (placeOrderBtn) {
       placeOrderBtn.addEventListener("click", async () => {
-        if (!state.cart.length) return;
+        const orderItems = screenItems(), co = isCheckout();
+        if (!orderItems.length) return;
         placeOrderBtn.disabled = true;
         try {
           const defAddr = (state.addresses || []).find(a => a.isDefault);
           const data = await api("/orders", "POST", {
-            items: state.cart,
+            items: orderItems,
             deliveryMode: state.deliveryMode,
             exchangeCredit: state.exchangeCredit || 0,
             paymentMethod: appConfig.razorpayKeyId ? ui.payMethod : "store",
             addressId: defAddr ? defAddr.id : undefined
           });
           upsertOrder(data.order);
-          state.cart = [];
+          if (co) ui.buyNow = null; else state.cart = [];
           state.exchangeCredit = 0;
           saveState();
           if (data.razorpay) {
@@ -2314,7 +2327,7 @@
     }
 
     // Redirect logged-out users to login from protected pages
-    const protectedRoutes = ["account", "orders", "repair-tickets", "saved-addresses", "emi-payments", "cart"];
+    const protectedRoutes = ["account", "orders", "repair-tickets", "saved-addresses", "emi-payments", "cart", "checkout"];
     if (!state.user.loggedIn && protectedRoutes.includes(route)) {
       navigate("login");
       return;
