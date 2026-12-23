@@ -238,3 +238,31 @@ html:not([data-theme=dark]) .gk-purple{background:linear-gradient(135deg,#6d28d9
 html:not([data-theme=dark]) .gk-red{background:linear-gradient(135deg,#e11d48,#f43f5e)!important}
 html:not([data-theme=dark]) .login{background:linear-gradient(160deg,#ecfdf5,#f6f8f7)}
 html:not([data-theme=dark]) .login .box{box-shadow:0 10px 40px rgba(16,185,129,.15)}
+
+/* ===== Premium polish ===== */
+main{padding:28px 32px 48px}
+.grid{gap:18px}
+.ptitle{font-size:24px;font-weight:700;letter-spacing:-.02em}
+.help{font-size:14px;margin:4px 0 22px}
+.card{padding:20px}
+h3{font-size:15px;font-weight:650;margin-bottom:14px}
+.hello{display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:14px;margin-bottom:20px}
+.hello .hi{font-size:20px;font-weight:700;letter-spacing:-.015em}.hello .hsub{color:var(--mut);font-size:13.5px;margin-top:2px}
+.start{background:var(--card);border:1px solid var(--line);border-left:4px solid #10b981;border-radius:12px;padding:14px 18px;margin-bottom:18px}
+.start .step{display:flex;align-items:center;gap:12px;padding:9px 0;border-top:1px solid var(--line);margin-top:9px}.start .step:first-of-type{margin-top:12px}
+.start .step span:nth-child(2){flex:1}.start .step.done span:nth-child(2){color:var(--mut);text-decoration:line-through}
+.tick{width:22px;height:22px;border-radius:50%;border:1.5px solid #cbd5e1;display:inline-grid;place-items:center;font-size:12px;color:#fff;flex:none}
+.step.done .tick{background:#10b981;border-color:#10b981}
+html:not([data-theme=dark]) .gk{padding:20px 22px;min-height:122px}
+html:not([data-theme=dark]) .gk::after{display:none}
+.gki{position:absolute;top:16px;right:16px;width:36px;height:36px;border-radius:10px;background:rgba(255,255,255,.2);display:grid;place-items:center;color:#fff}
+.gk .l{font-size:11.5px;letter-spacing:.07em}.gk .v{font-size:27px;margin:8px 0 4px}
+html:not([data-theme=dark]) .gk-green{background:linear-gradient(135deg,#047857,#10b981)!important}
+html:not([data-theme=dark]) .gk-purple{background:linear-gradient(135deg,#5b21b6,#7c3aed)!important}
+html:not([data-theme=dark]) .gk-orange{background:linear-gradient(135deg,#ea580c,#f59e0b)!important}
+html:not([data-theme=dark]) .gk-red{background:linear-gradient(135deg,#be123c,#e11d48)!important}
+.side a{padding:9px 12px;font-size:14px}
+table td{padding:13px 12px}
+.btn{padding:9px 16px}
+.mut td.mut,td.mut{padding:28px 12px;text-align:center}
+@media(max-width:860px){main{padding:16px 14px 36px}.hello .hi{font-size:18px}}

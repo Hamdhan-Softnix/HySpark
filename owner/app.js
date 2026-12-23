@@ -130,7 +130,7 @@
     $$("#side a[data-r]").forEach(a => a.classList.toggle("on", a.dataset.rs.split(",").includes(r)));
     const root = $("#view"); if (!root) return;
     const pg = PAGES[r] || PAGES.dashboard, tabs = TABS[r];
-    root.innerHTML = `${tabs ? `<div class="tabs">${tabs.map(([k, l]) => `<a href="#${k}" class="${k === r ? "on" : ""}">${l}</a>`).join("")}</div>` : ""}<h1 class="ptitle">${pg[0]}</h1><p class="help">${pg[1]}</p><div id="vbody"></div>`;
+    root.innerHTML = `${tabs ? `<div class="tabs">${tabs.map(([k, l]) => `<a href="#${k}" class="${k === r ? "on" : ""}">${l}</a>`).join("")}</div>` : ""}${r === "dashboard" ? "" : `<h1 class="ptitle">${pg[0]}</h1><p class="help">${pg[1]}</p>`}<div id="vbody"></div>`;
     const v = $("#vbody");
     (views[r] || views.dashboard)(v);
     window.scrollTo(0, 0);
@@ -156,12 +156,21 @@
       [out.length, "product(s) out of stock", "products", "bad"], [low.length, "product(s) running low", "products", "warn"], [sm.payables > 0 ? 1 : 0, "supplier payment due: " + inr(sm.payables), "purchase", "warn"]
     ].filter(x => x[0]);
     const upcoming = S.tickets.filter(t => t.date >= today && !["Completed", "Cancelled"].includes(t.status)).sort((a, b) => (a.date + a.slot).localeCompare(b.date + b.slot)).slice(0, 4);
-    v.innerHTML = `<div class="bar"><a class="btn" href="#pos">New sale</a><a class="btn sec" href="#service">Book service</a><a class="btn sec" href="#products">Add product</a></div>
+    const hr = new Date().getHours(), hi = hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
+    const steps = [
+      [!!(S.settings.address && S.settings.phone), "Add your shop address and phone", "settings", "Open Settings"],
+      [S.parties.length > 0, "Add your first supplier", "parties", "Add supplier"],
+      [S.orders.length > 0, "Make your first sale", "pos", "New sale"]
+    ];
+    const pending = steps.filter(x => !x[0]);
+    v.innerHTML = `<div class="hello"><div><div class="hi">${hi}</div><div class="hsub">${esc(S.settings.storeName)} &middot; ${new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</div></div>
+      <div class="bar" style="margin:0"><a class="btn" href="#pos">New sale</a><a class="btn sec" href="#service">Book service</a><a class="btn sec" href="#products">Add product</a></div></div>
+      ${pending.length ? `<div class="start"><b>Getting started</b> <span class="mut">(${steps.length - pending.length} of ${steps.length} done)</span>${steps.map(([ok, t, h, l]) => `<div class="step ${ok ? "done" : ""}"><span class="tick">${ok ? "&#10003;" : ""}</span><span>${esc(t)}</span>${ok ? "" : `<a class="btn sm" href="#${h}">${l}</a>`}</div>`).join("")}</div>` : ""}
       <div class="grid g4">
-        <div class="gk gk-green"><div class="l">TODAY'S SALES</div><div class="v">${inr(sm.salesToday)}</div><div class="s">${sm.ordersToday} order(s) today</div></div>
-        <div class="gk gk-purple"><div class="l">THIS MONTH</div><div class="v">${inr(sm.salesMonth)}</div><div class="s">Expenses ${inr(sm.expensesMonth)}</div></div>
-        <div class="gk gk-orange"><div class="l">TO RECEIVE</div><div class="v">${inr(toReceive)}</div><div class="s">unpaid customer orders</div></div>
-        <div class="gk gk-red"><div class="l">TO PAY</div><div class="v">${inr(sm.payables)}</div><div class="s">owed to suppliers</div></div>
+        <div class="gk gk-green"><span class="gki">${ICONS.chart}</span><div class="l">TODAY'S SALES</div><div class="v">${inr(sm.salesToday)}</div><div class="s">${sm.ordersToday} order(s) today</div></div>
+        <div class="gk gk-purple"><span class="gki">${ICONS.bill}</span><div class="l">THIS MONTH</div><div class="v">${inr(sm.salesMonth)}</div><div class="s">Expenses ${inr(sm.expensesMonth)}</div></div>
+        <div class="gk gk-orange"><span class="gki">${ICONS.inbox}</span><div class="l">TO RECEIVE</div><div class="v">${inr(toReceive)}</div><div class="s">unpaid customer orders</div></div>
+        <div class="gk gk-red"><span class="gki">${ICONS.wallet}</span><div class="l">TO PAY</div><div class="v">${inr(sm.payables)}</div><div class="s">owed to suppliers</div></div>
       </div>
       <div class="grid g2" style="margin-top:16px">
         <div class="card"><h3>Needs your attention</h3>${todo.length ? todo.map(([n, t, h, k]) => `<a class="todo" href="#${h}">${pill(String(n > 1 || k === "bad" ? n : "!"), k)} <span>${esc(t)}</span><span class="go">›</span></a>`).join("") : '<p class="mut" style="padding:14px 0;text-align:center">✓ All clear. Nothing needs attention.</p>'}</div>
@@ -296,11 +305,11 @@
 
   // ---------- parties ----------
   views.parties = v => {
-    v.innerHTML = `<h2>Parties (Suppliers)</h2><div class="bar"><input id="paq" placeholder="Search…"><span class="sp"></span><button class="btn" id="npa">＋ Add party</button></div><div class="card tw" id="pat"></div>`;
+    v.innerHTML = `<h2>Parties (Suppliers)</h2><div class="bar"><input id="paq" placeholder="Search…"><span class="sp"></span><button class="btn" id="npa">＋ Add supplier</button></div><div class="card tw" id="pat"></div>`;
     const draw = () => {
       const q = $("#paq").value.toLowerCase();
       const list = S.parties.filter(p => !q || (p.name + p.phone).toLowerCase().includes(q));
-      $("#pat").innerHTML = `<table><tr><th>Name</th><th>Phone</th><th>GSTIN</th><th class="r">Bills</th><th class="r">Purchased</th><th class="r">Paid</th><th class="r">Due</th><th></th></tr>${list.map(p => `<tr><td class="b">${esc(p.name)}<div class="small mut">${esc(p.address)}</div></td><td>${esc(p.phone)}</td><td class="small">${esc(p.gstin)}</td><td class="r">${p.bills}</td><td class="r">${inr(p.billed)}</td><td class="r">${inr(p.paid)}</td><td class="r b">${p.due > 0 ? pill(inr(p.due), "warn") : inr(0)}</td><td class="r" style="white-space:nowrap"><button class="btn sec sm" data-pe="${esc(p.id)}">Edit</button> <button class="btn bad sm" data-pd="${esc(p.id)}">Remove</button></td></tr>`).join("") || '<tr><td colspan="8" class="mut">No parties yet. Add your first supplier.</td></tr>'}</table>`;
+      $("#pat").innerHTML = `<table><tr><th>Name</th><th>Phone</th><th>GSTIN</th><th class="r">Bills</th><th class="r">Purchased</th><th class="r">Paid</th><th class="r">Due</th><th></th></tr>${list.map(p => `<tr><td class="b">${esc(p.name)}<div class="small mut">${esc(p.address)}</div></td><td>${esc(p.phone)}</td><td class="small">${esc(p.gstin)}</td><td class="r">${p.bills}</td><td class="r">${inr(p.billed)}</td><td class="r">${inr(p.paid)}</td><td class="r b">${p.due > 0 ? pill(inr(p.due), "warn") : inr(0)}</td><td class="r" style="white-space:nowrap"><button class="btn sec sm" data-pe="${esc(p.id)}">Edit</button> <button class="btn bad sm" data-pd="${esc(p.id)}">Remove</button></td></tr>`).join("") || '<tr><td colspan="8" class="mut">No suppliers yet. Click "Add supplier" to add your first one.</td></tr>'}</table>`;
       $$("[data-pe]").forEach(b => b.onclick = () => partyForm(S.parties.find(x => x.id === b.dataset.pe), () => { draw(); }));
       $$("[data-pd]").forEach(b => b.onclick = guard(async () => { if (!confirm("Remove this party?")) return; await api("/parties/" + b.dataset.pd, "DELETE"); toast("Removed"); await refresh(); }));
     };
@@ -309,7 +318,7 @@
   };
   function partyForm(p, done) {
     const e = p || {};
-    modal(`<h3>${p ? "Edit party" : "Add party"}</h3><label>Name</label><input id="pt_n" value="${esc(e.name)}" maxlength="80"><div class="row2"><div><label>Phone</label><input id="pt_p" value="${esc(e.phone)}" maxlength="10" inputmode="numeric"></div><div><label>GSTIN</label><input id="pt_g" value="${esc(e.gstin)}" maxlength="20"></div></div><label>Address</label><input id="pt_a" value="${esc(e.address)}" maxlength="200">
+    modal(`<h3>${p ? "Edit supplier" : "Add supplier"}</h3><label>Name</label><input id="pt_n" value="${esc(e.name)}" maxlength="80"><div class="row2"><div><label>Phone</label><input id="pt_p" value="${esc(e.phone)}" maxlength="10" inputmode="numeric"></div><div><label>GSTIN</label><input id="pt_g" value="${esc(e.gstin)}" maxlength="20"></div></div><label>Address</label><input id="pt_a" value="${esc(e.address)}" maxlength="200">
       <div class="bar" style="margin:16px 0 0"><button class="btn" id="pt_s">Save</button><button class="btn ghost" id="pt_x">Cancel</button></div>`);
     $("#pt_x").onclick = closeModal;
     $("#pt_s").onclick = guard(async () => {
@@ -324,7 +333,7 @@
     const live = S.purchases.filter(x => !x.cancelled), due = live.reduce((t, x) => t + x.total - x.paid, 0);
     v.innerHTML = `<h2>Purchase</h2><div class="grid g4" style="margin-bottom:14px"><div class="gk gk-green"><div class="l">TOTAL PURCHASED</div><div class="v">${inr(live.reduce((t, x) => t + x.total, 0))}</div><div class="s">${live.length} bills</div></div><div class="gk gk-purple"><div class="l">PAYABLES (DUE)</div><div class="v">${inr(due)}</div><div class="s">to suppliers</div></div></div>
       <div class="bar"><span class="mut">Stock increases automatically when a purchase bill is saved.</span><span class="sp"></span><button class="btn ghost" id="pcsv">Export CSV</button><button class="btn" id="npu">＋ New purchase</button></div>
-      <div class="card tw"><table><tr><th>Date</th><th>Supplier</th><th>Invoice</th><th>Items</th><th class="r">Total</th><th class="r">Paid</th><th>Status</th><th></th></tr>${S.purchases.map(b => `<tr><td class="small">${esc(b.date)}</td><td class="b">${esc(b.partyName)}</td><td class="small">${esc(b.invoiceNo)}</td><td class="small">${b.items.map(i => esc(i.name) + " ×" + i.qty).join("<br>")}</td><td class="r b">${inr(b.total)}</td><td class="r">${inr(b.paid)}</td><td>${pill(b.status, b.status === "Paid" ? "ok" : b.status === "Cancelled" ? "bad" : "warn")}</td><td style="white-space:nowrap">${!b.cancelled && b.paid < b.total ? `<button class="btn sm" data-pp="${esc(b.id)}">Pay</button> ` : ""}${!b.cancelled ? `<button class="btn bad sm" data-pc="${esc(b.id)}">Cancel</button>` : ""}</td></tr>`).join("") || '<tr><td colspan="8" class="mut">No purchases yet.</td></tr>'}</table></div>`;
+      <div class="card tw"><table><tr><th>Date</th><th>Supplier</th><th>Invoice</th><th>Items</th><th class="r">Total</th><th class="r">Paid</th><th>Status</th><th></th></tr>${S.purchases.map(b => `<tr><td class="small">${esc(b.date)}</td><td class="b">${esc(b.partyName)}</td><td class="small">${esc(b.invoiceNo)}</td><td class="small">${b.items.map(i => esc(i.name) + " ×" + i.qty).join("<br>")}</td><td class="r b">${inr(b.total)}</td><td class="r">${inr(b.paid)}</td><td>${pill(b.status, b.status === "Paid" ? "ok" : b.status === "Cancelled" ? "bad" : "warn")}</td><td style="white-space:nowrap">${!b.cancelled && b.paid < b.total ? `<button class="btn sm" data-pp="${esc(b.id)}">Pay</button> ` : ""}${!b.cancelled ? `<button class="btn bad sm" data-pc="${esc(b.id)}">Cancel</button>` : ""}</td></tr>`).join("") || '<tr><td colspan="8" class="mut">No purchases yet. Click "New purchase" to record stock you bought.</td></tr>'}</table></div>`;
     $("#npu").onclick = () => purchaseForm();
     $("#pcsv").onclick = () => csv("purchases.csv", [["Date", "Supplier", "Invoice", "Items", "Total", "Paid", "Status"], ...S.purchases.map(b => [b.date, b.partyName, b.invoiceNo, b.items.map(i => i.name + " x" + i.qty + " @" + i.cost).join("; "), b.total, b.paid, b.status])]);
     $$("[data-pp]").forEach(b => b.onclick = () => {
@@ -365,7 +374,7 @@
     v.innerHTML = `<h2>Expenses</h2><div class="grid g4" style="margin-bottom:14px"><div class="gk gk-red"><div class="l">THIS MONTH</div><div class="v">${inr(mon)}</div><div class="s">All time ${inr(tot)}</div></div></div>
       <div class="grid g2"><div class="card"><h3>Add expense</h3><form id="ef"><div class="row2"><div><label>Date</label><input type="date" id="e_d" value="${isoDate(new Date())}"></div><div><label>Amount (₹)</label><input type="number" id="e_a" min="1" required></div></div><div class="row2"><div><label>Category</label><select id="e_c">${S.expCats.map(c => `<option>${esc(c)}</option>`).join("")}</select></div><div><label>Mode</label><select id="e_m"><option>Cash</option><option>UPI</option><option>Card</option><option>Bank</option></select></div></div><label>Note</label><input id="e_n" maxlength="200"><button class="btn" style="margin-top:14px;width:100%">Add expense</button></form></div>
       <div class="card"><h3>This month by category</h3>${Object.keys(byCat).length ? `<table>${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, a]) => `<tr><td>${esc(k)}</td><td class="r b">${inr(a)}</td></tr>`).join("")}</table>` : '<p class="mut">No expenses this month.</p>'}</div></div>
-      <div class="card tw" style="margin-top:14px"><table><tr><th>Date</th><th>Category</th><th>Note</th><th>Mode</th><th class="r">Amount</th><th></th></tr>${S.expenses.map(x => `<tr><td class="small">${esc(x.date)}</td><td>${esc(x.category)}</td><td class="small">${esc(x.note)}</td><td class="small">${esc(x.payMode)}</td><td class="r b">${inr(x.amount)}</td><td class="r"><button class="btn bad sm" data-ex="${esc(x.id)}">Remove</button></td></tr>`).join("") || '<tr><td colspan="6" class="mut">No expenses yet.</td></tr>'}</table></div>`;
+      <div class="card tw" style="margin-top:14px"><table><tr><th>Date</th><th>Category</th><th>Note</th><th>Mode</th><th class="r">Amount</th><th></th></tr>${S.expenses.map(x => `<tr><td class="small">${esc(x.date)}</td><td>${esc(x.category)}</td><td class="small">${esc(x.note)}</td><td class="small">${esc(x.payMode)}</td><td class="r b">${inr(x.amount)}</td><td class="r"><button class="btn bad sm" data-ex="${esc(x.id)}">Remove</button></td></tr>`).join("") || '<tr><td colspan="6" class="mut">No expenses yet. Add rent, salary or any shop cost using the form above.</td></tr>'}</table></div>`;
     $("#ef").onsubmit = guard(async e => { e.preventDefault(); await api("/expenses", "POST", { date: $("#e_d").value, amount: $("#e_a").value, category: $("#e_c").value, payMode: $("#e_m").value, note: $("#e_n").value }); toast("Expense added "); await refresh(); });
     $$("[data-ex]").forEach(b => b.onclick = guard(async () => { if (!confirm("Remove this expense?")) return; await api("/expenses/" + b.dataset.ex, "DELETE"); toast("Removed"); await refresh(); }));
   };
@@ -468,7 +477,7 @@
         <td class="small">${(o.items || []).map(l => esc(l.name) + " ×" + l.qty).join("<br>")}</td><td class="r b">${inr(o.total)}</td>
         <td>${pill(o.paymentStatus, o.paymentStatus === "paid" ? "ok" : "warn")}</td>
         <td><select data-os="${esc(o.id)}">${S.orderStatuses.map(s => `<option ${o.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></td>
-        <td style="white-space:nowrap"><button class="btn sec sm" data-inv="${esc(o.id)}">Invoice</button>${o.paymentStatus !== "paid" && o.status !== "Cancelled" ? ` <button class="btn sm" data-paid="${esc(o.id)}">Mark paid</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="8" class="mut">No orders.</td></tr>`}</table></div>`;
+        <td style="white-space:nowrap"><button class="btn sec sm" data-inv="${esc(o.id)}">Invoice</button>${o.paymentStatus !== "paid" && o.status !== "Cancelled" ? ` <button class="btn sm" data-paid="${esc(o.id)}">Mark paid</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="8" class="mut">No orders yet. Orders from your website and counter sales will appear here.</td></tr>`}</table></div>`;
     $("#oq").oninput = e => { of.q = e.target.value; const p2 = e.target.selectionStart; views.orders(v); const i = $("#oq"); i.focus(); i.setSelectionRange(p2, p2); };
     $("#os").onchange = e => { of.st = e.target.value; views.orders(v); };
     $("#osr").onchange = e => { of.src = e.target.value; views.orders(v); };
@@ -520,7 +529,7 @@
     const draw = () => {
       const q = $("#cq").value.toLowerCase();
       const list = S.customers.filter(c => !q || (c.name + c.phone + (c.email || "")).toLowerCase().includes(q));
-      $("#ct").innerHTML = `<table><tr><th>Name</th><th>Phone</th><th>Joined</th><th class="r">Orders</th><th class="r">Spent</th><th></th></tr>${list.map(c => `<tr><td class="b">${esc(c.name)}<div class="small mut">${esc(c.email || "")}</div></td><td>${esc(c.phone)}</td><td class="small">${esc(dayOf(c.createdAt))}</td><td class="r">${c.orders}</td><td class="r b">${inr(c.spent)}</td><td class="r"><button class="btn sec sm" data-rs="${esc(c.id)}">Reset password</button></td></tr>`).join("") || `<tr><td colspan="6" class="mut">No customers.</td></tr>`}</table>`;
+      $("#ct").innerHTML = `<table><tr><th>Name</th><th>Phone</th><th>Joined</th><th class="r">Orders</th><th class="r">Spent</th><th></th></tr>${list.map(c => `<tr><td class="b">${esc(c.name)}<div class="small mut">${esc(c.email || "")}</div></td><td>${esc(c.phone)}</td><td class="small">${esc(dayOf(c.createdAt))}</td><td class="r">${c.orders}</td><td class="r b">${inr(c.spent)}</td><td class="r"><button class="btn sec sm" data-rs="${esc(c.id)}">Reset password</button></td></tr>`).join("") || `<tr><td colspan="6" class="mut">No customers yet. They appear here when someone signs up on your website.</td></tr>`}</table>`;
       $$("[data-rs]").forEach(b => b.onclick = guard(async () => {
         const c = S.customers.find(x => x.id === b.dataset.rs);
         if (!confirm(`Reset password for ${c.name}? They will be signed out and must set a new password.`)) return;
