@@ -421,7 +421,10 @@
         </div>
         <div class="product-footer">
           <span class="price-bold">${formatINR(p.price)}</span>
-          <button type="button" class="btn-primary btn-sm" data-buy-product="${esc(p.id)}">Buy</button>
+          <span style="display:flex;gap:6px;align-items:center;">
+            <button type="button" class="btn-secondary btn-sm" data-cart-product="${esc(p.id)}" title="Add to cart" aria-label="Add to cart">+ Cart</button>
+            <button type="button" class="btn-primary btn-sm" data-buy-product="${esc(p.id)}">Buy</button>
+          </span>
         </div>
       </article>
     `;
@@ -1882,6 +1885,9 @@
       default: html = renderHome();
     }
 
+    const routeKey = route + "/" + sub;
+    app.classList.toggle("route-enter", routeKey !== ui.lastRouteKey);
+    ui.lastRouteKey = routeKey;
     app.innerHTML = html;
     bindEvents();
   }
@@ -1937,6 +1943,18 @@
           price: p.price,
           image: p.imageHome
         });
+      });
+    });
+
+    // Add to cart from a product card (stays on the page)
+    document.querySelectorAll("[data-cart-product]").forEach(btn => {
+      btn.addEventListener("click", e => {
+        e.stopPropagation();
+        const p = allProducts().find(x => x.id === btn.dataset.cartProduct);
+        if (!p) return;
+        const f = (p.finishes && p.finishes[0]?.fullName) || "Standard";
+        const sz = (p.storages && p.storages[0]?.size) || "Standard";
+        addToCartItem({ key: `${p.id}|${f}|${sz}`, productId: p.id, brand: p.brand.toUpperCase(), name: p.name, variant: `${sz} • ${f}`, price: p.price, image: p.imageHome });
       });
     });
 
