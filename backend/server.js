@@ -1052,11 +1052,49 @@ async function handleApi(req, res, pathname) {
     if (m === "PATCH" && (mm = pathname.match(/^\/api\/admin\/tickets\/([\w-]+)$/))) {
       const t = await store.getRecord("ticket", mm[1]);
       if (!t) return send(res, 404, { error: "Ticket not found" });
-      if (!TICKET_STATUSES.includes(body.status)) return send(res, 400, { error: "Invalid status" });
-      const prevT = t.status;
-      t.status = body.status;
-      (t.history = t.history || []).push({ at: new Date().toISOString(), event: "Status → " + body.status });
-      if (body.notify !== false && body.status !== prevT) await notifyCustomer(t, ticketSms.status(t, body.status));
+      // owner can edit the booking: date, time slot, price, customer, job title, notes
+      const edits = [];
+      if (body.date !== undefined || body.slot !== undefined || body.price !== undefined || body.customerName !== undefined || body.phone !== undefined || body.title !== undefined || body.notes !== undefined) {
+        const set = await getSettings();
+        const nd = body.date !== undefined ? String(body.date || "") : (t.date || "");
+        const ns = body.slot !== undefined ? String(body.slot || "") : (t.slot || "");
+        if (nd && !/^\d{4}-\d{2}-\d{2}$/.test(nd)) return send(res, 400, { error: "Enter a valid date" });
+        if (ns && !set.slots.includes(ns) && ns !== t.slot) return send(res, 400, { error: "Choose a valid time slot" });
+        if (nd && ns && (nd !== t.date || ns !== t.slot)) {
+          const all = await store.listRecords("ticket", undefined, 2000);
+          const used = all.filter(x => x.id !== t.id && x.date === nd && x.slot === ns && !["Cancelled", "Rejected"].includes(x.status)).length;
+          if (used >= set.slotCapacity) return send(res, 409, { error: "That slot is full. Pick another time." });
+        }
+        const resched = (nd !== (t.date || "")) || (ns !== (t.slot || ""));
+        if (resched) {
+          const modeStr = String(t.subtitle || "Store Visit").split(" • ")[0];
+          t.date = nd || null; t.slot = ns || null;
+          if (nd && ns) t.subtitle = `${modeStr} • ${nd} at ${ns}`;
+          edits.push(`Rescheduled to ${nd} ${ns}`);
+        }
+        if (body.price !== undefined && body.price !== "") {
+          const p = Math.max(0, Math.round(Number(body.price)));
+          if (!Number.isFinite(p)) return send(res, 400, { error: "Enter a valid price" });
+          if (p !== t.price) { edits.push(`Price Rs.${t.price} → Rs.${p}`); t.price = p; }
+        }
+        if (body.customerName !== undefined) { const n = String(body.customerName).trim().slice(0, 80); if (n) { t.customer = { ...(t.customer || {}), name: n }; } }
+        if (body.phone !== undefined && String(body.phone).trim()) {
+          const d10 = String(body.phone).replace(/\D/g, "").slice(-10);
+          if (d10.length !== 10) return send(res, 400, { error: "Phone must be 10 digits" });
+          t.customer = { ...(t.customer || {}), phone: "+91 " + d10.slice(0, 5) + " " + d10.slice(5) };
+        }
+        if (body.title !== undefined && String(body.title).trim()) t.title = String(body.title).trim().slice(0, 120);
+        if (body.notes !== undefined) t.notes = String(body.notes).slice(0, 300);
+        (t.history = t.history || []).push({ at: new Date().toISOString(), event: "Edited by owner" + (edits.length ? ": " + edits.join(", ") : "") });
+        if (resched && body.notify !== false) await notifyCustomer(t, ascii(`HySpark: Your repair #${t.id} is scheduled for ${t.date} ${t.slot || ""}. Call ${process.env.STORE_PHONE || "us"} for changes.`));
+      }
+      if (body.status !== undefined) {
+        if (!TICKET_STATUSES.includes(body.status)) return send(res, 400, { error: "Invalid status" });
+        const prevT = t.status;
+        t.status = body.status;
+        (t.history = t.history || []).push({ at: new Date().toISOString(), event: "Status → " + body.status });
+        if (body.notify !== false && body.status !== prevT) await notifyCustomer(t, ticketSms.status(t, body.status));
+      }
       await store.saveRecord("ticket", t);
       return send(res, 200, { ticket: t });
     }

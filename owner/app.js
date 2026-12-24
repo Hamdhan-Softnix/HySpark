@@ -754,6 +754,27 @@
     });
     $$("[data-ts]").forEach(s => s.onchange = guard(async () => { await api("/tickets/" + s.dataset.ts, "PATCH", { status: s.value }); toast("Status updated"); await loadAll(); views.service(v); }));
     $$("[data-tn]").forEach(b3 => b3.onclick = guard(async () => { await api("/tickets/" + b3.dataset.tn, "PATCH", { status: b3.dataset.to }); toast(b3.dataset.to === "Rejected" ? "Booking rejected" : "Updated to " + b3.dataset.to); await loadAll(); views.service(v); }));
+    $$("[data-te]").forEach(b4 => b4.onclick = () => {
+      const t = S.tickets.find(x => x.id === b4.dataset.te); if (!t) return;
+      const slots = S.settings.slots.slice(); if (t.slot && !slots.includes(t.slot)) slots.unshift(t.slot);
+      const ph = String((t.customer && t.customer.phone) || "").replace(/\D/g, "").slice(-10);
+      modal(`<h3>Edit booking #${esc(t.id)}</h3><form id="tef">
+        <div class="row2"><div><label>Date</label><input type="date" id="te_d" value="${esc(t.date || "")}"></div>
+        <div><label>Time slot</label><select id="te_s"><option value="">— none —</option>${slots.map(x => `<option ${t.slot === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></div></div>
+        <div class="row2"><div><label>Price (₹)</label><input type="number" id="te_p" min="0" value="${t.price}"></div>
+        <div><label>Phone (10 digits)</label><input id="te_ph" inputmode="numeric" maxlength="10" value="${esc(ph)}"></div></div>
+        <label>Customer name</label><input id="te_n" maxlength="80" value="${esc((t.customer && t.customer.name) || "")}">
+        <label>Job (phone model & service)</label><input id="te_t" maxlength="120" value="${esc(t.title)}">
+        <label>Notes</label><input id="te_no" maxlength="300" value="${esc(t.notes || "")}">
+        <p class="small mut">If you change the date or time, the customer gets an SMS (when SMS is on).</p>
+        <div style="display:flex;gap:10px;margin-top:14px"><button class="btn">Save changes</button><button type="button" class="btn sec" id="te_x">Cancel</button></div></form>`);
+      $("#te_x").onclick = closeModal;
+      $("#tef").onsubmit = guard(async e => {
+        e.preventDefault();
+        await api("/tickets/" + t.id, "PATCH", { date: $("#te_d").value, slot: $("#te_s").value, price: $("#te_p").value, phone: $("#te_ph").value, customerName: $("#te_n").value, title: $("#te_t").value, notes: $("#te_no").value });
+        closeModal(); toast("Booking updated"); await loadAll(); views.service(v);
+      });
+    });
     const jw = document.querySelector("[data-jump=wait]"); if (jw) jw.style.cursor = "pointer", jw.onclick = () => { const w = $("#waitbox"); if (w) w.scrollIntoView({ behavior: "smooth" }); };
   };
   const TSTAT = { "Waiting": ["warn", "Waiting"], "Accepted": ["ok", "Accepted"], "Checked In": ["ok", "Accepted"], "In Progress": ["pri", "In service"], "Ready": ["ok", "Ready"], "Completed": ["", "Completed"], "Rejected": ["bad", "Rejected"], "Cancelled": ["bad", "Cancelled"] };
@@ -762,7 +783,7 @@
     if (!list.length) return `<p class="mut">Nothing here.</p>`;
     return `<div class="tw"><table><tr><th>Job</th><th>Customer</th><th>Slot</th><th class="r">Price</th><th>Status</th><th>Action</th></tr>${list.map(t => `<tr><td class="b">${esc(t.title)}<div class="small mut">#${esc(t.id)} • ${t.source === "walkin" ? "Service desk" : "Website"}</div></td><td>${esc(t.customer?.name)}<div class="small mut">${esc(t.customer?.phone)}</div></td><td class="small">${esc(t.date || "—")}<br>${esc(t.slot || "")}</td><td class="r">${inr(t.price)}</td>
       <td><span class="pill ${(TSTAT[t.status] || [""])[0]}">${esc((TSTAT[t.status] || [0, t.status])[1])}</span></td>
-      <td>${(TNEXT[t.status] || []).map(([to, lb, cl]) => `<button class="btn ${cl === "bad" ? "bad" : ""} sm" data-tn="${esc(t.id)}" data-to="${to}">${lb}</button>`).join(" ")}
+      <td><button class="btn sec sm" data-te="${esc(t.id)}">Edit</button> ${(TNEXT[t.status] || []).map(([to, lb, cl]) => `<button class="btn ${cl === "bad" ? "bad" : ""} sm" data-tn="${esc(t.id)}" data-to="${to}">${lb}</button>`).join(" ")}
         <select data-ts="${esc(t.id)}" title="Change status" style="width:auto;margin-left:4px">${S.ticketStatuses.filter(s => s !== "Checked In").map(s => `<option ${(t.status === s || (t.status === "Checked In" && s === "Accepted")) ? "selected" : ""} value="${s}">${(TSTAT[s] || [0, s])[1]}</option>`).join("")}</select></td></tr>`).join("")}</table></div>`;
   }
 

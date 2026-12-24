@@ -199,6 +199,14 @@ module.exports = async function run(BASE) {
   ok("customer sees Accepted", (await call("GET", "/api/me", null, su.j.token)).j.tickets.some(t => t.ref === wref && t.status === "Accepted"));
   for (const st of ["In Progress", "Ready", "Completed"]) ok("status " + st, (await tkt(st)).s === 200);
   const wt2 = await call("POST", "/api/tickets", { serviceId: sid, brand: br }, su.j.token);
+  // owner edits a booking: date, time, price, customer, job
+  const tkTm2 = new Date(Date.now() + 864e5 * 41).toISOString().slice(0, 10), tkSlot2 = st.j.settings.slots[1];
+  const tkEd = await call("PATCH", "/api/admin/tickets/" + wref, { date: tkTm2, slot: tkSlot2, price: 2222, customerName: "Edited Name", phone: "9123456780", title: "Redmi Note 7 — Screen", notes: "n1" }, A);
+  ok("owner edits date/time/price/customer", tkEd.s === 200 && tkEd.j.ticket.date === tkTm2 && tkEd.j.ticket.slot === tkSlot2 && tkEd.j.ticket.price === 2222 && tkEd.j.ticket.customer.name === "Edited Name" && tkEd.j.ticket.customer.phone === "+91 91234 56780" && tkEd.j.ticket.title === "Redmi Note 7 — Screen" && tkEd.j.ticket.subtitle.includes(tkTm2), JSON.stringify(tkEd.j));
+  ok("edit bad date rejected", (await call("PATCH", "/api/admin/tickets/" + wref, { date: "xx" }, A)).s === 400);
+  ok("edit bad slot rejected", (await call("PATCH", "/api/admin/tickets/" + wref, { slot: "99:99 ZZ" }, A)).s === 400);
+  ok("edit bad phone rejected", (await call("PATCH", "/api/admin/tickets/" + wref, { phone: "123" }, A)).s === 400);
+  ok("customer sees new price", (await call("GET", "/api/me", null, su.j.token)).j.tickets.find(t => t.ref === wref).price === 2222);
   ok("reject booking", (await call("PATCH", "/api/admin/tickets/" + wt2.j.ticket.ref, { status: "Rejected" }, A)).j.ticket.status === "Rejected");
   ok("rejected not active for customer", (await call("GET", "/api/me", null, su.j.token)).j.tickets.find(t => t.ref === wt2.j.ticket.ref).active === false);
 
