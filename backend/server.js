@@ -903,8 +903,10 @@ async function handleApi(req, res, pathname) {
         if (!p) return send(res, 400, { error: "Unknown product in bill" });
         const qty = Math.max(1, Math.min(100, parseInt(it.qty, 10) || 1));
         const unit = it.unitPrice === undefined || it.unitPrice === "" ? p.price : Math.max(0, Math.round(Number(it.unitPrice) || 0));
-        lines.push({ key: "pos|" + p.id, productId: p.id, brand: String(p.brand).toUpperCase(), name: p.name,
-          variant: String(it.variant || "").slice(0, 60) || p.subtitle || "Standard", price: unit, qty, image: p.imageHome });
+        const phoneModel = String(it.phoneModel || "").trim().slice(0, 70);
+        if (["Temper", "Backcase"].includes(p.category) && !phoneModel) return send(res, 400, { error: "Choose the phone model for " + p.name });
+        lines.push({ key: "pos|" + p.id + (phoneModel ? "|" + phoneModel : ""), productId: p.id, brand: String(p.brand).toUpperCase(), name: p.name,
+          variant: phoneModel ? ("For " + phoneModel).slice(0, 60) : (String(it.variant || "").slice(0, 60) || p.subtitle || "Standard"), price: unit, qty, image: p.imageHome, ...(phoneModel ? { phoneModel } : {}) });
       }
       try { products.checkStock(list, lines); } catch (e) { return send(res, 409, { error: e.message }); }
       const subtotal = lines.reduce((s, l) => s + l.price * l.qty, 0);

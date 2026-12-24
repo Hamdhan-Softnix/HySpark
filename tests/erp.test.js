@@ -214,6 +214,10 @@ module.exports = async function run(BASE) {
   const tYes = await call("POST", "/api/orders", { items: [{ ...tk0, key: tk0.key + "|Samsung Galaxy A14", phoneModel: "Samsung Galaxy A14" }], paymentMethod: "store" }, su.j.token);
   const tRec = tYes.s === 201 ? (await call("GET", "/api/admin/orders", null, A)).j.orders.find(o => o.id === tYes.j.order.ref) : null;
   ok("temper with phone model ordered", !!tRec && tRec.items[0].phoneModel === "Samsung Galaxy A14" && /Galaxy A14/.test(tRec.items[0].variant), JSON.stringify(tYes.j).slice(0, 300));
+  // counter sale of a temper also needs the phone model
+  ok("POS temper without model rejected", (await call("POST", "/api/admin/sales", { items: [{ productId: "9h-tempered-glass", qty: 1 }] }, A)).s === 400);
+  const ps = await call("POST", "/api/admin/sales", { items: [{ productId: "9h-tempered-glass", qty: 1, phoneModel: "Redmi Note 7" }], customerName: "Walk In" }, A);
+  ok("POS temper with model sold", ps.s === 201 && ps.j.order.items[0].phoneModel === "Redmi Note 7" && /Redmi Note 7/.test(ps.j.order.items[0].variant), JSON.stringify(ps.j).slice(0, 250));
   // owner-managed repair catalogue: services with types & prices, brands & models
   const rcg = (await call("GET", "/api/admin/repair-config", null, A)).j;
   const scr = rcg.repair.services.find(x => x.id === "screen");

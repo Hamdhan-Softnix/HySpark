@@ -194,6 +194,26 @@
   };
 
   // ---------- POS ----------
+  // asks which phone a temper / back cover is for (list of brands & models, or type one)
+  function askPhoneModel(title) {
+    return new Promise(async resolve => {
+      if (!S.repairModels) { try { S.repairModels = (await api("/repair-config")).repair.brands; } catch (e) { S.repairModels = {}; } }
+      const brands = Object.keys(S.repairModels);
+      const fill = () => { const l = S.repairModels[$("#pm_b").value] || []; $("#pm_m").innerHTML = '<option value="">— choose model —</option>' + l.map(x => `<option>${esc(x)}</option>`).join("") + '<option value="__other">Other (type below)</option>'; };
+      modal(`<h3>Phone model for ${esc(title)}</h3><label>Brand</label><select id="pm_b">${brands.map(b => `<option>${esc(b)}</option>`).join("")}</select>
+        <label>Model</label><select id="pm_m"></select><input id="pm_o" placeholder="Type the phone model" maxlength="60" style="margin-top:8px;display:none">
+        <div style="display:flex;gap:10px;margin-top:14px"><button class="btn" id="pm_ok">Add to bill</button><button class="btn sec" id="pm_x">Cancel</button></div>`);
+      fill();
+      $("#pm_b").onchange = fill;
+      $("#pm_m").onchange = () => { $("#pm_o").style.display = $("#pm_m").value === "__other" ? "" : "none"; };
+      $("#pm_x").onclick = () => { closeModal(); resolve(""); };
+      $("#pm_ok").onclick = () => {
+        const br = $("#pm_b").value, sel = $("#pm_m").value, m = sel === "__other" ? $("#pm_o").value.trim() : sel;
+        if (!m) return toast("Choose or type the phone model", true);
+        closeModal(); resolve(m.toLowerCase().startsWith(br.toLowerCase()) ? m : (br + " " + m));
+      };    });
+  }
+
   views.pos = v => {
     const q = pos.q.toLowerCase();
     const plist = S.products.filter(p => p.active !== false && (!q || (p.name + " " + p.brand + " " + p.category).toLowerCase().includes(q))).slice(0, 60);
@@ -215,9 +235,12 @@
     $$("[data-add]").forEach(b => b.onclick = () => {
       keep(); const p = S.products.find(x => x.id === b.dataset.add);
       if (p.stock !== null && p.stock !== undefined && p.stock <= 0) return toast("Out of stock", true);
-      const ex = pos.cart.find(l => l.productId === p.id);
-      if (ex) ex.qty++; else pos.cart.push({ productId: p.id, name: p.name, price: p.price, qty: 1 });
-      views.pos(v);
+      const addLine = pm => {
+        const ex = pos.cart.find(l => l.productId === p.id && (l.phoneModel || "") === (pm || ""));
+        if (ex) ex.qty++; else pos.cart.push({ productId: p.id, name: p.name + (pm ? " — " + pm : ""), price: p.price, qty: 1, ...(pm ? { phoneModel: pm } : {}) });
+        views.pos(v);
+      };
+      if (["Temper", "Backcase"].includes(p.category)) askPhoneModel(p.name).then(pm => { if (pm) addLine(pm); }); else addLine("");
     });
     $$("[data-q]").forEach(i => i.onchange = () => { keep(); pos.cart[+i.dataset.q].qty = Math.max(1, parseInt(i.value, 10) || 1); views.pos(v); });
     $$("[data-p]").forEach(i => i.onchange = () => { keep(); pos.cart[+i.dataset.p].price = Math.max(0, Number(i.value) || 0); views.pos(v); });
@@ -225,7 +248,7 @@
     $("#pph").onchange = guard(async () => { keep(); if (pos.phone.length === 10) { const d = await api("/lookup?phone=" + pos.phone); if (d.customer && !pos.name) { pos.name = d.customer?.name; $("#pnm").value = pos.name; toast("Customer found: " + d.customer?.name); } } });
     $("#pdone").onclick = guard(async () => {
       keep();
-      const d = await api("/sales", "POST", { items: pos.cart.map(l => ({ productId: l.productId, qty: l.qty, unitPrice: l.price })), customerName: pos.name, phone: pos.phone, payMode: pos.payMode, discount: pos.discount, note: pos.note });
+      const d = await api("/sales", "POST", { items: pos.cart.map(l => ({ productId: l.productId, qty: l.qty, unitPrice: l.price, phoneModel: l.phoneModel })), customerName: pos.name, phone: pos.phone, payMode: pos.payMode, discount: pos.discount, note: pos.note });
       Object.assign(pos, { cart: [], discount: 0, name: "", phone: "", note: "" });
       toast("Sale recorded "); await refresh(); invoice(d.order);
     });
