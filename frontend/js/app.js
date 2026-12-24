@@ -200,6 +200,9 @@
     filterDeal: "All Deals",
     orderFilter: "All",
     pdpFinishIdx: 0,
+    pdpBrand: "Apple",
+    pdpModelSel: "",
+    pdpModelOther: "",
     pdpStorageIdx: 0,
     exchangeModelIdx: 0,
     exchangeCondition: "Flawless",
@@ -714,6 +717,13 @@
               </div>
             </div>
 
+            ${needsPhoneModel(p) ? `<div class="card-panel pad-21" id="pdp-model-box" style="gap:10px;">
+              <span style="font-weight:600;font-size:14px;">Which phone is this ${p.category === "Temper" ? "tempered glass" : "back cover"} for?</span>
+              <label class="field-group"><span class="field-label">Phone brand</span>
+                <select id="pdp-brand-select" class="field-select">${Object.keys(DATA.repairBrands).map(b => `<option value="${esc(b)}" ${ui.pdpBrand === b ? "selected" : ""}>${esc(b)}</option>`).join("")}</select></label>
+              ${modelPicker("pdp", ui.pdpBrand, ui.pdpModelSel, ui.pdpModelOther)}
+            </div>` : ""}
+
             <div class="pdp-actions">
               <button type="button" id="pdp-add-cart" class="btn-secondary" data-pid="${esc(p.id)}">
                 <img src="${DATA.assets.addToCart}" alt="" style="width:16px;height:16px;" />
@@ -898,6 +908,11 @@
   }
 
   // ---------- 7. MOBILE SERVICE ----------
+  // tempered glass & back covers must be ordered for a specific phone model
+  const MODEL_CATEGORIES = ["Temper", "Backcase"];
+  const needsPhoneModel = p => !!p && MODEL_CATEGORIES.includes(p.category);
+  const phoneModelText = () => { const m = chosenModel(ui.pdpModelSel, ui.pdpModelOther); return m ? (ui.pdpBrand + " " + m).trim() : ""; };
+
   // ---- phone model picker: choose from the brand's list, or type a model that is not listed ----
   const OTHER_MODEL = "__other";
   function modelPicker(prefix, brand, selected, other) {
@@ -1981,6 +1996,7 @@
         e.stopPropagation();
         const p = allProducts().find(x => x.id === btn.dataset.buyProduct);
         if (!p) return;
+        if (needsPhoneModel(p)) { toast("Choose your phone model first"); navigate(`product/${p.id}`); return; }
         const f = (p.finishes && p.finishes[0]?.fullName) || "Standard";
         const s = (p.storages && p.storages[0]?.size) || "Standard";
         buyNow({
@@ -2001,6 +2017,7 @@
         e.stopPropagation();
         const p = allProducts().find(x => x.id === btn.dataset.cartProduct);
         if (!p) return;
+        if (needsPhoneModel(p)) { toast("Choose your phone model first"); navigate(`product/${p.id}`); return; }
         const f = (p.finishes && p.finishes[0]?.fullName) || "Standard";
         const sz = (p.storages && p.storages[0]?.size) || "Standard";
         addToCartItem({ key: `${p.id}|${f}|${sz}`, productId: p.id, brand: p.brand.toUpperCase(), name: p.name, variant: `${sz} • ${f}`, price: p.price, image: p.imageHome });
@@ -2056,18 +2073,28 @@
     });
     const pdpAdd = document.getElementById("pdp-add-cart");
     const pdpBuy = document.getElementById("pdp-buy-now");
+    const pdpBrandSel = document.getElementById("pdp-brand-select");
+    if (pdpBrandSel) pdpBrandSel.addEventListener("change", e => { ui.pdpBrand = e.target.value; ui.pdpModelSel = ""; ui.pdpModelOther = ""; render(); });
+    bindModelPicker("pdp", (v, o) => { ui.pdpModelSel = v; ui.pdpModelOther = o; });
     function handlePdpCart(buy) {
       const pid = (pdpAdd || pdpBuy).dataset.pid;
       const p = allProducts().find(x => x.id === pid);
       if (!p) return;
+      const pm = needsPhoneModel(p) ? phoneModelText() : "";
+      if (needsPhoneModel(p) && !pm) {
+        toast("Please choose your phone model first");
+        const f = document.getElementById("pdp-model-select"); if (f) { if (f.scrollIntoView) f.scrollIntoView({ behavior: "smooth", block: "center" }); f.focus(); }
+        return;
+      }
       const fn = p.finishes[Math.min(ui.pdpFinishIdx, p.finishes.length - 1)];
       const st = p.storages[Math.min(ui.pdpStorageIdx, p.storages.length - 1)];
       (buy ? buyNow : addToCartItem)({
-        key: `${p.id}|${fn.fullName}|${st.size}`,
+        key: `${p.id}|${fn.fullName}|${st.size}${pm ? "|" + pm : ""}`,
         productId: p.id,
         brand: p.brand.toUpperCase(),
         name: p.name,
-        variant: `${st.size} • ${fn.fullName}`,
+        variant: pm ? `For ${pm}` : `${st.size} • ${fn.fullName}`,
+        ...(pm ? { phoneModel: pm } : {}),
         price: st.price,
         image: p.imageHome
       });

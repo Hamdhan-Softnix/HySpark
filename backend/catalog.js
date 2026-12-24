@@ -76,6 +76,7 @@ function cleanRepair(body) {
 const BANK_OFFER = 3000;
 const clip = (v, n) => String(v ?? "").slice(0, n);
 
+const MODEL_CATEGORIES = ["Temper", "Backcase"];
 function priceCart(items, products = DATA.products, deals = DATA.deals || []) {
   if (!Array.isArray(items) || !items.length) throw new Error("Your cart is empty");
   if (items.length > 20) throw new Error("Too many items in cart");
@@ -92,9 +93,16 @@ function priceCart(items, products = DATA.products, deals = DATA.deals || []) {
     if (!p || p.active === false) throw new Error("An item in your cart is no longer available");
     const st = (p.storages || []).find(s => s.size === size);
     const price = st ? st.price : p.price;
+    // tempered glass / back cases are made for one phone: the customer must tell us which
+    let phoneModel = "";
+    if (MODEL_CATEGORIES.includes(p.category)) {
+      phoneModel = clip(it.phoneModel, 70).trim();
+      if (!phoneModel) throw new Error("Please choose your phone model for " + p.name);
+    }
     return {
       key, productId: p.id, brand: String(p.brand).toUpperCase(), name: p.name,
-      variant: clip(it.variant, 60) || [size, finish].filter(Boolean).join(" • "), price, qty, image: p.imageHome
+      variant: phoneModel ? clip("For " + phoneModel, 60) : (clip(it.variant, 60) || [size, finish].filter(Boolean).join(" • ")), price, qty, image: p.imageHome,
+      ...(phoneModel ? { phoneModel } : {})
     };
   });
   const subtotal = lines.reduce((s, l) => s + l.price * l.qty, 0);

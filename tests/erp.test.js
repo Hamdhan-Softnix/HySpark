@@ -207,6 +207,13 @@ module.exports = async function run(BASE) {
   ok("edit bad slot rejected", (await call("PATCH", "/api/admin/tickets/" + wref, { slot: "99:99 ZZ" }, A)).s === 400);
   ok("edit bad phone rejected", (await call("PATCH", "/api/admin/tickets/" + wref, { phone: "123" }, A)).s === 400);
   ok("customer sees new price", (await call("GET", "/api/me", null, su.j.token)).j.tickets.find(t => t.ref === wref).price === 2222);
+  // temper / backcase need the customer's phone model
+  const tk0 = { key: "9h-tempered-glass|Standard|Standard", qty: 1 };
+  const tNo = await call("POST", "/api/orders", { items: [tk0], paymentMethod: "store" }, su.j.token);
+  ok("temper without phone model rejected", tNo.s === 400 && /phone model/i.test(tNo.j.error || ""), JSON.stringify(tNo.j));
+  const tYes = await call("POST", "/api/orders", { items: [{ ...tk0, key: tk0.key + "|Samsung Galaxy A14", phoneModel: "Samsung Galaxy A14" }], paymentMethod: "store" }, su.j.token);
+  const tRec = tYes.s === 201 ? (await call("GET", "/api/admin/orders", null, A)).j.orders.find(o => o.id === tYes.j.order.ref) : null;
+  ok("temper with phone model ordered", !!tRec && tRec.items[0].phoneModel === "Samsung Galaxy A14" && /Galaxy A14/.test(tRec.items[0].variant), JSON.stringify(tYes.j).slice(0, 300));
   // owner-managed repair catalogue: services with types & prices, brands & models
   const rcg = (await call("GET", "/api/admin/repair-config", null, A)).j;
   const scr = rcg.repair.services.find(x => x.id === "screen");

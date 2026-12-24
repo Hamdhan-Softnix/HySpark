@@ -95,6 +95,17 @@ module.exports = async function run(BASE, RZP_SECRET) {
   await go("cart");
   check("Buy did not touch the cart", d.querySelectorAll(".cart-item-card").length === cartBefore);
 
+  // --- Temper needs a phone model ---
+  await go("product/9h-tempered-glass");
+  check("temper page asks for phone model", !!d.getElementById("pdp-model-select"));
+  d.getElementById("pdp-add-cart").click(); await sleep(300);
+  check("temper not added without model", !text().includes("Added 9H"));
+  { const ms = d.getElementById("pdp-model-select"); ms.value = "__other"; ms.dispatchEvent(new w.Event("change")); const oi = d.getElementById("pdp-model-other"); oi.value = "Redmi Note 7"; oi.dispatchEvent(new w.Event("input")); }
+  d.getElementById("pdp-add-cart").click(); await sleep(400);
+  await go("cart");
+  check("cart shows the phone model", text().includes("Redmi Note 7"), text().slice(0, 300));
+  await go("product/9h-tempered-glass");
+
   // --- Service card "Book" books the slot directly ---
   await go("service");
   d.querySelector("[data-select-srv]").click(); await sleep(400);
