@@ -207,6 +207,20 @@ module.exports = async function run(BASE) {
   ok("edit bad slot rejected", (await call("PATCH", "/api/admin/tickets/" + wref, { slot: "99:99 ZZ" }, A)).s === 400);
   ok("edit bad phone rejected", (await call("PATCH", "/api/admin/tickets/" + wref, { phone: "123" }, A)).s === 400);
   ok("customer sees new price", (await call("GET", "/api/me", null, su.j.token)).j.tickets.find(t => t.ref === wref).price === 2222);
+  // owner-set service prices
+  const spg = (await call("GET", "/api/admin/service-pricing", null, A)).j;
+  ok("service pricing readable", spg.services.length >= 6 && spg.brands.includes("Samsung") && spg.pricing.services.screen > 0);
+  ok("bad service price rejected", (await call("PUT", "/api/admin/service-pricing", { services: { ...spg.pricing.services, screen: -5 }, brands: spg.pricing.brands }, A)).s === 400);
+  ok("bad brand % rejected", (await call("PUT", "/api/admin/service-pricing", { services: spg.pricing.services, brands: { ...spg.pricing.brands, Samsung: 9 } }, A)).s === 400);
+  const spNew = { services: { ...spg.pricing.services, screen: 4000 }, brands: { ...spg.pricing.brands, Samsung: 0.5 } };
+  ok("service prices saved", (await call("PUT", "/api/admin/service-pricing", spNew, A)).s === 200);
+  ok("public config carries new prices", (await call("GET", "/api/config")).j.servicePricing.services.screen === 4000);
+  const qa = await call("POST", "/api/tickets", { serviceId: "screen", brand: "Apple", model: "iPhone 12", quick: true }, su.j.token);
+  const qs = await call("POST", "/api/tickets", { serviceId: "screen", brand: "Samsung", model: "Galaxy A14", quick: true }, su.j.token);
+  ok("booking uses owner price (Apple)", qa.j.ticket.price === 4000, JSON.stringify(qa.j));
+  ok("booking uses brand % (Samsung)", qs.j.ticket.price === 1999, JSON.stringify(qs.j));
+  await call("PUT", "/api/admin/service-pricing", { services: spg.defaults.services, brands: spg.defaults.brands }, A);
+  ok("prices reset to original", (await call("GET", "/api/config")).j.servicePricing.services.screen === spg.defaults.services.screen);
   ok("reject booking", (await call("PATCH", "/api/admin/tickets/" + wt2.j.ticket.ref, { status: "Rejected" }, A)).j.ticket.status === "Rejected");
   ok("rejected not active for customer", (await call("GET", "/api/me", null, su.j.token)).j.tickets.find(t => t.ref === wt2.j.ticket.ref).active === false);
 

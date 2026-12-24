@@ -97,6 +97,10 @@
   async function loadConfig() {
     // fetched in parallel so the first paint is not delayed
     const [cfg, prods, deals] = await Promise.all([api("/config").catch(() => null), api("/products").catch(() => null), api("/deals").catch(() => null)]);
+    if (cfg && cfg.servicePricing) { // owner-set service prices
+      (DATA.repairServices || []).forEach(s => { const v = cfg.servicePricing.services && cfg.servicePricing.services[s.id]; if (Number.isFinite(v)) s.basePrice = v; });
+      Object.entries(DATA.repairBrands || {}).forEach(([k, b]) => { const v = cfg.servicePricing.brands && cfg.servicePricing.brands[k]; if (Number.isFinite(v)) b.multiplier = v; });
+    }
     if (cfg) { appConfig = cfg; ui.payMethod = cfg.razorpayKeyId ? "online" : "store"; } else ui.payMethod = "store";
     if (prods && Array.isArray(prods.products) && prods.products.length) DATA.products = prods.products; // else keep bundled catalogue
     if (deals && Array.isArray(deals.deals)) DATA.deals = deals.deals;

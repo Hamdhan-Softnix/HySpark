@@ -275,8 +275,9 @@ const STATE_KEYS = ["cart", "deliveryMode", "exchangeCredit", "addresses", "paym
 async function handleApi(req, res, pathname) {
   const m = req.method;
   if (pathname === "/api/health") return send(res, 200, { ok: true });
+  if (pathname === "/api/config" || pathname === "/api/tickets" || pathname.startsWith("/api/admin/tickets") || pathname.startsWith("/api/admin/service-pricing")) catalog.applyPricing(await store.getConfig("servicePricing"));
   if (m === "GET" && pathname === "/api/config") {
-    return send(res, 200, { razorpayKeyId: razorpayOn ? RZP_KEY_ID : null, otp: otpMode, adminEnabled: !!ADMIN_PASSWORD || !!(await adminConfig()), sms: sms.enabled });
+    return send(res, 200, { servicePricing: catalog.currentPricing(), razorpayKeyId: razorpayOn ? RZP_KEY_ID : null, otp: otpMode, adminEnabled: !!ADMIN_PASSWORD || !!(await adminConfig()), sms: sms.enabled });
   }
   if (m === "GET" && pathname === "/api/products") {
     return send(res, 200, { products: products.publicList(await products.loadAll(store)) }, { "Cache-Control": "no-store" });
@@ -959,6 +960,25 @@ async function handleApi(req, res, pathname) {
     }
     if (m === "GET" && pathname === "/api/admin/orders") {
       return send(res, 200, { orders: await store.listRecords("order", undefined, 1000), statuses: ORDER_STATUSES });
+    }
+    if (pathname === "/api/admin/service-pricing") {
+      if (m === "GET") return send(res, 200, { pricing: catalog.currentPricing(), defaults: catalog.PRICE_DEFAULTS, services: catalog.DATA.repairServices.map(s => ({ id: s.id, name: s.name })), brands: Object.keys(catalog.DATA.repairBrands) });
+      if (m === "PUT") {
+        const out = { services: {}, brands: {} };
+        for (const s of catalog.DATA.repairServices) {
+          const v = Number(body.services && body.services[s.id]);
+          if (!Number.isFinite(v) || v < 0 || v > 1000000) return send(res, 400, { error: "Enter a valid price for " + s.name });
+          out.services[s.id] = Math.round(v);
+        }
+        for (const b of Object.keys(catalog.DATA.repairBrands)) {
+          const v = Number(body.brands && body.brands[b]);
+          if (!Number.isFinite(v) || v < 0.2 || v > 3) return send(res, 400, { error: "Brand price % for " + b + " must be between 20 and 300" });
+          out.brands[b] = v;
+        }
+        await store.setConfig("servicePricing", out);
+        catalog.applyPricing(out);
+        return send(res, 200, { pricing: catalog.currentPricing() });
+      }
     }
     if (m === "GET" && pathname === "/api/admin/tickets") {
       return send(res, 200, { tickets: await store.listRecords("ticket", undefined, 1000), statuses: TICKET_STATUSES, settings, services: catalog.DATA.repairServices.map(s => ({ id: s.id, name: s.name, basePrice: s.basePrice })), brands: Object.keys(catalog.DATA.repairBrands) });

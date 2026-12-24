@@ -89,7 +89,7 @@
   // [first route, icon, label, all routes that light it up]
   const NAV = [
     [null, [["dashboard", "home", "Home", ["dashboard"]], ["pos", "bill", "New Sale", ["pos"]], ["orders", "cart", "Orders", ["orders"]], ["service", "wrench", "Service Bookings", ["service"]]]],
-    ["SHOP", [["products", "box", "Products & Stock", ["products", "deals"]], ["customers", "users", "Customers", ["customers"]]]],
+    ["SHOP", [["products", "box", "Products & Stock", ["products", "deals", "serviceprices"]], ["customers", "users", "Customers", ["customers"]]]],
     ["BUYING", [["purchase", "inbox", "Purchases & Suppliers", ["purchase", "parties"]]]],
     ["TEAM", [["hr", "team", "HR & Payroll", ["hr", "attendance", "payroll"]], ["attreport", "calendar", "Attendance & Leave", ["attreport", "leave", "balance", "shifts"]]]],
     ["MONEY", [["expenses", "wallet", "Expenses", ["expenses"]], ["accounting", "chart", "Profit & Reports", ["accounting", "transaction", "reports"]]]],
@@ -102,6 +102,7 @@
     service: ["Service Bookings", "Book repair time slots and track repair jobs."],
     products: ["Products & Stock", "Add products, change price and stock. The website updates instantly."],
     deals: ["Offers", "Special offers shown on the website's Deals page."],
+    serviceprices: ["Service Prices", "Set repair prices. The website uses these prices for bookings."],
     customers: ["Customers", "People who signed up on your website."],
     purchase: ["Purchases", "Record stock you buy. Stock goes up automatically."],
     parties: ["Suppliers", "The people you buy stock from, and what you owe them."],
@@ -123,7 +124,7 @@
   const TABS = {
     attreport: LVTABS, leave: LVTABS, balance: LVTABS, shifts: LVTABS,
     hr: HRTABS, attendance: HRTABS, payroll: HRTABS,
-    products: [["products", "Products"], ["deals", "Offers"]], deals: [["products", "Products"], ["deals", "Offers"]],
+    products: [["products", "Products"], ["deals", "Offers"], ["serviceprices", "Service Prices"]], deals: [["products", "Products"], ["deals", "Offers"], ["serviceprices", "Service Prices"]], serviceprices: [["products", "Products"], ["deals", "Offers"], ["serviceprices", "Service Prices"]],
     purchase: [["purchase", "Purchases"], ["parties", "Suppliers"]], parties: [["purchase", "Purchases"], ["parties", "Suppliers"]],
     accounting: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]], transaction: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]], reports: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]]
   };
@@ -661,6 +662,24 @@
   };
 
   // ---------- deals ----------
+  // ---------- service prices ----------
+  views.serviceprices = async v => {
+    const d = await api("/service-pricing");
+    const P = d.pricing;
+    const final = (b, base, mul) => b === "Apple" ? base : Math.max(499, Math.round((base * mul) / 100) * 100 - 1);
+    v.innerHTML = `<div class="grid g2"><div class="card"><h3>Repair price (for Apple)</h3><p class="small mut">Set the base price of each service. Other brands are calculated from it using the % on the right.</p>
+        <table>${d.services.map(s => `<tr><td class="b">${esc(s.name)}</td><td class="r"><input type="number" min="0" data-sp="${esc(s.id)}" value="${P.services[s.id]}" style="width:110px;text-align:right"></td></tr>`).join("")}</table></div>
+      <div class="card"><h3>Brand price %</h3><p class="small mut">100% = same as Apple. 80% = 20% cheaper.</p>
+        <table>${d.brands.map(b => `<tr><td class="b">${esc(b)}</td><td class="r"><input type="number" min="20" max="300" step="1" data-bp="${esc(b)}" value="${Math.round(P.brands[b] * 100)}" style="width:90px;text-align:right" ${b === "Apple" ? "disabled" : ""}> %</td></tr>`).join("")}</table></div></div>
+      <div class="card tw" style="margin-top:16px"><h3>What customers will pay</h3><div id="spm"></div></div>
+      <div style="display:flex;gap:10px;margin-top:16px"><button class="btn" id="spsave">Save prices</button><button class="btn sec" id="spreset">Reset to original prices</button></div>`;
+    const read = () => ({ services: Object.fromEntries($$("[data-sp]").map(i => [i.dataset.sp, Number(i.value)])), brands: Object.fromEntries($$("[data-bp]").map(i => [i.dataset.bp, Number(i.value) / 100])) });
+    const draw = () => { const c = read(); $("#spm").innerHTML = `<table><tr><th>Service</th>${d.brands.map(b => `<th class="r">${esc(b)}</th>`).join("")}</tr>${d.services.map(s => `<tr><td class="b">${esc(s.name)}</td>${d.brands.map(b => `<td class="r">${inr(final(b, c.services[s.id] || 0, c.brands[b] || 1))}</td>`).join("")}</tr>`).join("")}</table>`; };
+    $$("[data-sp],[data-bp]").forEach(i => i.oninput = draw); draw();
+    $("#spsave").onclick = guard(async () => { await api("/service-pricing", "PUT", read()); toast("Service prices saved"); });
+    $("#spreset").onclick = guard(async () => { if (!confirm("Go back to the original service prices?")) return; await api("/service-pricing", "PUT", { services: d.defaults.services, brands: d.defaults.brands }); toast("Prices reset"); views.serviceprices(v); });
+  };
+
   views.deals = async v => {
     let d; try { d = await api("/deals"); } catch (e) { return toast(e.message, true); }
     d.deals.forEach(x => { x.image = abs(x.image); });

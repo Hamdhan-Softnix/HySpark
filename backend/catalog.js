@@ -17,6 +17,23 @@ function loadData() {
 }
 const DATA = loadData();
 
+// Owner-editable service prices: base price per service (the Apple price) and a price % per brand.
+const PRICE_DEFAULTS = {
+  services: Object.fromEntries((DATA.repairServices || []).map(s => [s.id, s.basePrice])),
+  brands: Object.fromEntries(Object.entries(DATA.repairBrands || {}).map(([k, v]) => [k, v.multiplier]))
+};
+function applyPricing(p) {
+  p = p || {};
+  for (const s of DATA.repairServices || []) { const v = Number(p.services && p.services[s.id]); s.basePrice = Number.isFinite(v) && v >= 0 ? Math.round(v) : PRICE_DEFAULTS.services[s.id]; }
+  for (const [k, b] of Object.entries(DATA.repairBrands || {})) { const v = Number(p.brands && p.brands[k]); b.multiplier = Number.isFinite(v) && v >= 0.2 && v <= 3 ? v : PRICE_DEFAULTS.brands[k]; }
+}
+function currentPricing() {
+  return {
+    services: Object.fromEntries((DATA.repairServices || []).map(s => [s.id, s.basePrice])),
+    brands: Object.fromEntries(Object.entries(DATA.repairBrands || {}).map(([k, v]) => [k, v.multiplier]))
+  };
+}
+
 const BANK_OFFER = 3000;
 const clip = (v, n) => String(v ?? "").slice(0, n);
 
@@ -79,4 +96,4 @@ function repairQuote({ serviceId, brand, model, mode, date, slot, quick }) {
     };
 }
 
-module.exports = { DATA, priceCart, computeTotals, repairQuote };
+module.exports = { DATA, priceCart, computeTotals, repairQuote, applyPricing, currentPricing, PRICE_DEFAULTS };

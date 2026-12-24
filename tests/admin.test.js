@@ -19,7 +19,7 @@ module.exports = async function run(BASE) {
   check("wrong password rejected", d.getElementById("toast").textContent.includes("Incorrect"));
   lp().value = "adminpw12"; lf().dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true })); await sleep(2000);
   check("dashboard KPI cards", d.querySelectorAll(".gk").length >= 4);
-  for (const r of ["pos", "hr", "attendance", "payroll", "attreport", "leave", "balance", "shifts", "parties", "purchase", "expenses", "transaction", "accounting", "deals", "products", "orders", "service", "customers", "reports", "settings"]) {
+  for (const r of ["pos", "hr", "attendance", "payroll", "attreport", "leave", "balance", "shifts", "parties", "purchase", "expenses", "transaction", "accounting", "deals", "serviceprices", "products", "orders", "service", "customers", "reports", "settings"]) {
     w.location.hash = r; await sleep(700);
     check("page renders: " + r, !!d.querySelector("#view .ptitle, #view .hello") && d.querySelector("#view").textContent.length > 40);
   }
