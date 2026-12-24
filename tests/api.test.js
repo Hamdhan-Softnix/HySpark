@@ -33,7 +33,7 @@ module.exports = async function run(base) {
  const gw=await fetch(B+"/api/razorpay/webhook",{method:"POST",headers:{"x-razorpay-signature":wsig},body:wh}); ok("webhook good sig accepted",gw.status===200);
  let me=await call("GET","/api/me",null,T); ok("webhook marked order paid",me.j.orders.find(o=>o.ref===o3.j.order.ref).paymentStatus==="paid");
  // tickets
- const tk=await call("POST","/api/tickets",{serviceId:"screen",brand:"Samsung",mode:"Store Visit",date:"2026-12-25",slot:"10:30 AM"},T); ok("ticket created, server price",tk.s===201&&tk.j.ticket.price===Math.max(499,Math.round(2999*0.9/100)*100-1),JSON.stringify(tk.j));
+ const tk=await call("POST","/api/tickets",{serviceId:"screen",brand:"Samsung",mode:"Store Visit",date:"2026-12-25",slot:"10:30 AM"},T); ok("ticket created, server price",tk.s===201&&tk.j.ticket.price===1499,JSON.stringify(tk.j));
  // OTP via mock twilio
  const os=await call("POST","/api/auth/otp/send",{phone:ph}); ok("otp send",os.s===200&&!os.j.demo,JSON.stringify(os));
  ok("otp wrong code",(await call("POST","/api/auth/otp/verify",{phone:ph,otp:"000000"})).s===401);

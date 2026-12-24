@@ -97,9 +97,9 @@
   async function loadConfig() {
     // fetched in parallel so the first paint is not delayed
     const [cfg, prods, deals] = await Promise.all([api("/config").catch(() => null), api("/products").catch(() => null), api("/deals").catch(() => null)]);
-    if (cfg && cfg.servicePricing) { // owner-set service prices
-      (DATA.repairServices || []).forEach(s => { const v = cfg.servicePricing.services && cfg.servicePricing.services[s.id]; if (Number.isFinite(v)) s.basePrice = v; });
-      Object.entries(DATA.repairBrands || {}).forEach(([k, b]) => { const v = cfg.servicePricing.brands && cfg.servicePricing.brands[k]; if (Number.isFinite(v)) b.multiplier = v; });
+    if (cfg && cfg.repair && Array.isArray(cfg.repair.services) && cfg.repair.services.length) { // owner-managed services, options, prices and phone models
+      DATA.repairServices = cfg.repair.services.filter(s => s.active !== false && s.variants && s.variants.length).map(s => ({ ...s, basePrice: Math.min(...s.variants.map(v => v.price)), icon: s.icon || "assets/740a11d017b1aa98.svg" }));
+      if (cfg.repair.brands && Object.keys(cfg.repair.brands).length) DATA.repairBrands = Object.fromEntries(Object.entries(cfg.repair.brands).map(([k, models]) => [k, { modelLabel: k, multiplier: 1, models }]));
     }
     if (cfg) { appConfig = cfg; ui.payMethod = cfg.razorpayKeyId ? "online" : "store"; } else ui.payMethod = "store";
     if (prods && Array.isArray(prods.products) && prods.products.length) DATA.products = prods.products; // else keep bundled catalogue
@@ -211,6 +211,8 @@
     repairModelSel: "",
     repairModelOther: "",
     repairServiceId: "screen",
+    repairVariant: "",
+    serviceVariants: {},
     repairMode: "Store Visit",
     repairDate: isoDate(new Date()),
     repairQuickDateIdx: 0,
@@ -265,11 +267,9 @@
     return state.cart.reduce((sum, item) => sum + item.qty, 0);
   }
 
-  function getServicePrice(brandName, serviceObj) {
-    const brand = DATA.repairBrands[brandName] || DATA.repairBrands.Apple;
-    const raw = Math.round((serviceObj.basePrice * brand.multiplier) / 100) * 100 - 1;
-    return brandName === "Apple" ? serviceObj.basePrice : Math.max(499, raw);
-  }
+  // Repair price = the price of the chosen option (e.g. AMOLED display, Type-C port). Same for every brand.
+  function getVariant(srv, id) { return (srv.variants || []).find(v => v.id === id) || (srv.variants || [])[0] || { id: "", name: "", price: srv.basePrice || 0 }; }
+  function getServicePrice(_brand, srv, variantId) { return getVariant(srv, variantId).price; }
 
   function getExchangeValue() {
     const model = DATA.exchangeModels[ui.exchangeModelIdx] || DATA.exchangeModels[0];
@@ -926,7 +926,8 @@
   function renderService() {
     const brands = Object.keys(DATA.repairBrands);
     const activeService = DATA.repairServices.find(s => s.id === ui.serviceId) || DATA.repairServices[0];
-    const activePrice = getServicePrice(ui.serviceBrand, activeService);
+    const activeVariant = getVariant(activeService, ui.serviceVariants[activeService.id]);
+    const activePrice = activeVariant.price;
 
     return `
       ${renderHeader("service", { showSearch: false })}
@@ -956,7 +957,8 @@
         <div class="split-12">
           <section class="col-span-8 service-grid-3">
             ${DATA.repairServices.map(srv => {
-      const price = getServicePrice(ui.serviceBrand, srv);
+      const vsel = getVariant(srv, ui.serviceVariants[srv.id]);
+      const price = vsel.price;
       return `
                 <article class="service-card ${ui.serviceId === srv.id ? "selected" : ""}">
                   <div style="display:flex;flex-direction:column;gap:8px;">
@@ -967,9 +969,12 @@
                       <h2 class="h3-card">${esc(srv.name)}</h2>
                       <p class="subtext-sm">${esc(srv.time)}</p>
                     </div>
+                    ${srv.variants.length > 1 ? `<select class="field-select" data-srv-variant="${esc(srv.id)}" aria-label="${esc(srv.name)} type" style="margin-top:4px;">
+                      ${srv.variants.map(v => `<option value="${esc(v.id)}" ${v.id === vsel.id ? "selected" : ""}>${esc(v.name)} — ${formatINR(v.price)}</option>`).join("")}
+                    </select>` : `<p class="subtext-sm">${esc(vsel.name)}</p>`}
                   </div>
                   <div class="service-card-footer">
-                    <span class="price-bold red">${formatINR(price)}</span>
+                    <span class="price-bold red" id="srv-price-${esc(srv.id)}">${formatINR(price)}</span>
                     <button type="button" class="btn-primary btn-sm" data-select-srv="${srv.id}">Book</button>
                   </div>
                 </article>
@@ -982,7 +987,7 @@
               <h2 class="h2-card">Quick Slot Booking</h2>
               <div>
                 <span class="badge-pill badge-red" style="padding:4px 10px;font-size:12px;">
-                  ${esc(ui.serviceBrand)}${chosenModel(ui.serviceModel, ui.serviceModelOther) ? " " + esc(chosenModel(ui.serviceModel, ui.serviceModelOther)) : ""} • ${esc(activeService.name)} • ${formatINR(activePrice)}
+                  ${esc(ui.serviceBrand)}${chosenModel(ui.serviceModel, ui.serviceModelOther) ? " " + esc(chosenModel(ui.serviceModel, ui.serviceModelOther)) : ""} • ${esc(activeService.name)}${activeService.variants.length > 1 ? " (" + esc(activeVariant.name) + ")" : ""} • ${formatINR(activePrice)}
                 </span>
               </div>
             </div>
@@ -1009,7 +1014,8 @@
     const brandNames = Object.keys(DATA.repairBrands);
     const activeService = DATA.repairServices.find(s => s.id === ui.repairServiceId) || DATA.repairServices[0];
     const matchedBrand = ui.repairBrand;
-    const price = getServicePrice(matchedBrand, activeService);
+    const repairVariant = getVariant(activeService, ui.repairVariant);
+    const price = repairVariant.price;
     const quickDates = [0, 1, 2, 3].map(n => {
       const d = addDays(n);
       return {
@@ -1041,7 +1047,13 @@
               <label class="field-group" style="flex:1;min-width:220px;">
                 <span class="field-label">Repair Service</span>
                 <select id="repair-service-select" class="field-select">
-                  ${DATA.repairServices.map(s => `<option value="${s.id}" ${ui.repairServiceId === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
+                  ${DATA.repairServices.map(s => `<option value="${s.id}" ${activeService.id === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
+                </select>
+              </label>
+              <label class="field-group" style="flex:1;min-width:220px;">
+                <span class="field-label">Type / Option</span>
+                <select id="repair-variant-select" class="field-select">
+                  ${activeService.variants.map(v => `<option value="${esc(v.id)}" ${v.id === repairVariant.id ? "selected" : ""}>${esc(v.name)} — ${formatINR(v.price)}</option>`).join("")}
                 </select>
               </label>
             </section>
@@ -1092,7 +1104,7 @@
                 </span>
                 <div>
                   <h2 class="h3-card">${esc(activeService.name)}</h2>
-                  <p class="subtext-sm">${esc(matchedBrand)} • ${esc(activeService.time)} • 90-Day Warranty</p>
+                  <p class="subtext-sm">${esc(matchedBrand)} • ${esc(repairVariant.name)} • ${esc(activeService.time)} • 90-Day Warranty</p>
                 </div>
               </div>
               <span class="price-bold red" style="font-size:24px;">${formatINR(price)}</span>
@@ -2129,7 +2141,7 @@
         }
         if (state.user.loggedIn && state.user.name && state.user.phone) {
           btn.disabled = true; btn.textContent = "Booking...";
-          bookTicket({ serviceId: ui.serviceId, brand: ui.serviceBrand, model: modelName, quick: true }, t => `Slot booked! Ticket ${t.id} created.`)
+          bookTicket({ serviceId: ui.serviceId, variantId: getVariant(DATA.repairServices.find(s => s.id === ui.serviceId) || DATA.repairServices[0], ui.serviceVariants[ui.serviceId]).id, brand: ui.serviceBrand, model: modelName, quick: true }, t => `Slot booked! Ticket ${t.id} created.`)
             .then(() => { if (getRoute().route === "service") render(); });
         } else {
           render();
@@ -2154,7 +2166,7 @@
         const srv = DATA.repairServices.find(s => s.id === ui.serviceId) || DATA.repairServices[0];
         const modelName = chosenModel(ui.serviceModel, ui.serviceModelOther);
         if (!modelName) { toast("Please choose your phone model, or type it"); const f = document.getElementById("srv-model-select"); if (f) f.focus(); return; }
-        bookTicket({ serviceId: srv.id, brand: ui.serviceBrand, model: modelName, quick: true }, t => `Slot booked! Ticket ${t.id} created.`);
+        bookTicket({ serviceId: srv.id, variantId: getVariant(srv, ui.serviceVariants[srv.id]).id, brand: ui.serviceBrand, model: modelName, quick: true }, t => `Slot booked! Ticket ${t.id} created.`);
       });
     }
 
@@ -2164,7 +2176,15 @@
     bindModelPicker("rep", (v, o) => { ui.repairModelSel = v; ui.repairModelOther = o; });
     bindModelPicker("srv", (v, o) => { ui.serviceModel = v; ui.serviceModelOther = o; });
     const rSrvSel = document.getElementById("repair-service-select");
-    if (rSrvSel) rSrvSel.addEventListener("change", e => { ui.repairServiceId = e.target.value; render(); });
+    if (rSrvSel) rSrvSel.addEventListener("change", e => { ui.repairServiceId = e.target.value; ui.repairVariant = ""; render(); });
+    const rVarSel = document.getElementById("repair-variant-select");
+    if (rVarSel) rVarSel.addEventListener("change", e => { ui.repairVariant = e.target.value; render(); });
+    document.querySelectorAll("[data-srv-variant]").forEach(sel => sel.addEventListener("change", () => {
+      const srv = DATA.repairServices.find(s => s.id === sel.dataset.srvVariant); if (!srv) return;
+      ui.serviceVariants[srv.id] = sel.value;
+      const pr = document.getElementById("srv-price-" + srv.id); if (pr) pr.textContent = formatINR(getVariant(srv, sel.value).price);
+      if (ui.serviceId === srv.id) render();
+    }));
     document.querySelectorAll("[data-repair-mode]").forEach(btn => {
       btn.addEventListener("click", () => { ui.repairMode = btn.dataset.repairMode; render(); });
     });
@@ -2196,7 +2216,7 @@
         const srv = DATA.repairServices.find(s => s.id === ui.repairServiceId) || DATA.repairServices[0];
         const brand = ui.repairBrand, model = chosenModel(ui.repairModelSel, ui.repairModelOther);
         if (!model) { toast("Please choose your phone model, or type it"); const f = document.getElementById("rep-model-select"); if (f) f.focus(); return; }
-        bookTicket({ serviceId: srv.id, brand, model, mode: ui.repairMode, date: ui.repairDate, slot: ui.repairTimeSlot },
+        bookTicket({ serviceId: srv.id, variantId: getVariant(srv, ui.repairVariant).id, brand, model, mode: ui.repairMode, date: ui.repairDate, slot: ui.repairTimeSlot },
           t => `Repair confirmed (${t.id}) for ${ui.repairTimeSlot}`);
       });
     }

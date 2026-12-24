@@ -102,7 +102,7 @@
     service: ["Service Bookings", "Book repair time slots and track repair jobs."],
     products: ["Products & Stock", "Add products, change price and stock. The website updates instantly."],
     deals: ["Offers", "Special offers shown on the website's Deals page."],
-    serviceprices: ["Service Prices", "Set repair prices. The website uses these prices for bookings."],
+    serviceprices: ["Repair Services", "Add or change repair services, their types (like AMOLED or LED display) with prices, and the phone brands & models customers can pick."],
     customers: ["Customers", "People who signed up on your website."],
     purchase: ["Purchases", "Record stock you buy. Stock goes up automatically."],
     parties: ["Suppliers", "The people you buy stock from, and what you owe them."],
@@ -124,7 +124,7 @@
   const TABS = {
     attreport: LVTABS, leave: LVTABS, balance: LVTABS, shifts: LVTABS,
     hr: HRTABS, attendance: HRTABS, payroll: HRTABS,
-    products: [["products", "Products"], ["deals", "Offers"], ["serviceprices", "Service Prices"]], deals: [["products", "Products"], ["deals", "Offers"], ["serviceprices", "Service Prices"]], serviceprices: [["products", "Products"], ["deals", "Offers"], ["serviceprices", "Service Prices"]],
+    products: [["products", "Products"], ["deals", "Offers"], ["serviceprices", "Repair Services"]], deals: [["products", "Products"], ["deals", "Offers"], ["serviceprices", "Repair Services"]], serviceprices: [["products", "Products"], ["deals", "Offers"], ["serviceprices", "Repair Services"]],
     purchase: [["purchase", "Purchases"], ["parties", "Suppliers"]], parties: [["purchase", "Purchases"], ["parties", "Suppliers"]],
     accounting: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]], transaction: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]], reports: [["accounting", "Profit & Dues"], ["transaction", "Money Book"], ["reports", "Sales Report"]]
   };
@@ -662,22 +662,53 @@
   };
 
   // ---------- deals ----------
-  // ---------- service prices ----------
+  // ---------- repair services: services, options with prices, brands & models ----------
+  const rc = { data: null, brand: "" };
   views.serviceprices = async v => {
-    const d = await api("/service-pricing");
-    const P = d.pricing;
-    const final = (b, base, mul) => b === "Apple" ? base : Math.max(499, Math.round((base * mul) / 100) * 100 - 1);
-    v.innerHTML = `<div class="grid g2"><div class="card"><h3>Repair price (for Apple)</h3><p class="small mut">Set the base price of each service. Other brands are calculated from it using the % on the right.</p>
-        <table>${d.services.map(s => `<tr><td class="b">${esc(s.name)}</td><td class="r"><input type="number" min="0" data-sp="${esc(s.id)}" value="${P.services[s.id]}" style="width:110px;text-align:right"></td></tr>`).join("")}</table></div>
-      <div class="card"><h3>Brand price %</h3><p class="small mut">100% = same as Apple. 80% = 20% cheaper.</p>
-        <table>${d.brands.map(b => `<tr><td class="b">${esc(b)}</td><td class="r"><input type="number" min="20" max="300" step="1" data-bp="${esc(b)}" value="${Math.round(P.brands[b] * 100)}" style="width:90px;text-align:right" ${b === "Apple" ? "disabled" : ""}> %</td></tr>`).join("")}</table></div></div>
-      <div class="card tw" style="margin-top:16px"><h3>What customers will pay</h3><div id="spm"></div></div>
-      <div style="display:flex;gap:10px;margin-top:16px"><button class="btn" id="spsave">Save prices</button><button class="btn sec" id="spreset">Reset to original prices</button></div>`;
-    const read = () => ({ services: Object.fromEntries($$("[data-sp]").map(i => [i.dataset.sp, Number(i.value)])), brands: Object.fromEntries($$("[data-bp]").map(i => [i.dataset.bp, Number(i.value) / 100])) });
-    const draw = () => { const c = read(); $("#spm").innerHTML = `<table><tr><th>Service</th>${d.brands.map(b => `<th class="r">${esc(b)}</th>`).join("")}</tr>${d.services.map(s => `<tr><td class="b">${esc(s.name)}</td>${d.brands.map(b => `<td class="r">${inr(final(b, c.services[s.id] || 0, c.brands[b] || 1))}</td>`).join("")}</tr>`).join("")}</table>`; };
-    $$("[data-sp],[data-bp]").forEach(i => i.oninput = draw); draw();
-    $("#spsave").onclick = guard(async () => { await api("/service-pricing", "PUT", read()); toast("Service prices saved"); });
-    $("#spreset").onclick = guard(async () => { if (!confirm("Go back to the original service prices?")) return; await api("/service-pricing", "PUT", { services: d.defaults.services, brands: d.defaults.brands }); toast("Prices reset"); views.serviceprices(v); });
+    if (!rc.data) { const d = await api("/repair-config"); rc.data = JSON.parse(JSON.stringify(d.repair)); rc.defaults = d.defaults; }
+    const D = rc.data, brandNames = Object.keys(D.brands);
+    if (!rc.brand || !D.brands[rc.brand]) rc.brand = brandNames[0] || "";
+    const draw = () => {
+      v.innerHTML = `<p class="help" style="margin-top:-8px">Each service can have several types with their own price, for example Display: LED / LCD, AMOLED, OLED. The customer picks the type and sees that price. One price for all brands.</p>
+        ${D.services.map((sv, i) => `<div class="card" style="margin-bottom:16px" data-svc="${i}">
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+            <div style="flex:2;min-width:180px"><label>Service name</label><input data-f="name" value="${esc(sv.name)}" maxlength="60"></div>
+            <div style="flex:1;min-width:120px"><label>Time needed</label><input data-f="time" value="${esc(sv.time)}" maxlength="30"></div>
+            <label style="display:flex;gap:6px;align-items:center;margin:0 6px 10px"><input type="checkbox" data-f="active" ${sv.active !== false ? "checked" : ""} style="width:auto"> Show on website</label>
+            <button class="btn bad sm" data-delsvc="${i}" style="margin-bottom:8px">Delete service</button></div>
+          <table style="margin-top:10px"><tr><th>Type / option (customer sees this)</th><th class="r" style="width:150px">Price (₹)</th><th style="width:80px"></th></tr>
+            ${sv.variants.map((vr, j) => `<tr data-var="${j}"><td><input data-vf="name" value="${esc(vr.name)}" maxlength="60"></td><td class="r"><input type="number" min="0" data-vf="price" value="${vr.price}" style="text-align:right"></td><td class="r"><button class="btn bad sm" data-delvar="${i}:${j}" ${sv.variants.length < 2 ? "disabled" : ""}>Remove</button></td></tr>`).join("")}</table>
+          <button class="btn sec sm" data-addvar="${i}" style="margin-top:10px">+ Add type / option</button></div>`).join("")}
+        <button class="btn sec" id="addsvc">+ Add new service</button>
+        <div class="card" style="margin-top:20px"><h3>Phone brands & models</h3>
+          <p class="small mut">Customers pick their brand and model from these lists, or type their own if it is not listed. One model per line.</p>
+          <div class="row2"><div><label>Brand</label><select id="bsel">${Object.keys(D.brands).map(b2 => `<option ${b2 === rc.brand ? "selected" : ""}>${esc(b2)}</option>`).join("")}</select></div>
+            <div style="display:flex;gap:8px;align-items:flex-end"><input id="newbrand" placeholder="New brand name" maxlength="30"><button class="btn sec sm" id="addbrand" style="margin-bottom:10px">Add brand</button><button class="btn bad sm" id="delbrand" style="margin-bottom:10px">Delete brand</button></div></div>
+          <label>${esc(rc.brand)} models (${(D.brands[rc.brand] || []).length})</label>
+          <textarea id="models" rows="10" style="width:100%">${esc((D.brands[rc.brand] || []).join("\n"))}</textarea></div>
+        <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><button class="btn" id="spsave">Save everything</button><button class="btn sec" id="spreset">Reset to original list</button></div>`;
+      bind();
+    };
+    const sync = () => { // copy what is typed in the page back into the data
+      $$("[data-svc]").forEach(card => {
+        const sv = D.services[+card.dataset.svc]; if (!sv) return;
+        sv.name = card.querySelector("[data-f=name]").value; sv.time = card.querySelector("[data-f=time]").value; sv.active = card.querySelector("[data-f=active]").checked;
+        card.querySelectorAll("[data-var]").forEach(tr => { const vr = sv.variants[+tr.dataset.var]; if (vr) { vr.name = tr.querySelector("[data-vf=name]").value; vr.price = Number(tr.querySelector("[data-vf=price]").value) || 0; } });
+      });
+      const ta = $("#models"); if (ta && rc.brand && D.brands[rc.brand]) D.brands[rc.brand] = ta.value.split("\n").map(x => x.trim()).filter(Boolean);
+    };
+    const bind = () => {
+      $$("[data-delsvc]").forEach(b2 => b2.onclick = () => { sync(); if (!confirm("Delete this service?")) return; D.services.splice(+b2.dataset.delsvc, 1); draw(); });
+      $$("[data-addvar]").forEach(b2 => b2.onclick = () => { sync(); D.services[+b2.dataset.addvar].variants.push({ id: "", name: "", price: 0 }); draw(); });
+      $$("[data-delvar]").forEach(b2 => b2.onclick = () => { sync(); const [i, j] = b2.dataset.delvar.split(":").map(Number); D.services[i].variants.splice(j, 1); draw(); });
+      $("#addsvc").onclick = () => { sync(); D.services.push({ id: "", name: "New service", time: "Same day", active: true, variants: [{ id: "", name: "Standard", price: 0 }] }); draw(); };
+      $("#bsel").onchange = e => { sync(); rc.brand = e.target.value; draw(); };
+      $("#addbrand").onclick = () => { sync(); const n = $("#newbrand").value.trim(); if (!n) return toast("Type the brand name first", true); if (!D.brands[n]) D.brands[n] = []; rc.brand = n; draw(); };
+      $("#delbrand").onclick = () => { if (Object.keys(D.brands).length < 2) return toast("Keep at least one brand", true); if (!confirm("Delete brand " + rc.brand + " and its models?")) return; delete D.brands[rc.brand]; rc.brand = ""; draw(); };
+      $("#spsave").onclick = guard(async () => { sync(); const res = await api("/repair-config", "PUT", D); rc.data = JSON.parse(JSON.stringify(res.repair)); toast("Saved. The website now shows these services and prices."); await loadAll(); draw(); });
+      $("#spreset").onclick = guard(async () => { if (!confirm("Go back to the original services, types, prices and models? Your changes will be lost.")) return; const res = await api("/repair-config", "PUT", { reset: true }); rc.data = JSON.parse(JSON.stringify(res.repair)); rc.brand = ""; toast("Reset to the original list"); await loadAll(); draw(); });
+    };
+    draw();
   };
 
   views.deals = async v => {
@@ -758,17 +789,19 @@
         <div class="card"><h3>2. Customer & device</h3><form id="sdf">
           <div class="row2"><div><label>Customer name</label><input id="s_n" required maxlength="80"></div><div><label>Phone</label><input id="s_p" required inputmode="numeric" maxlength="10" placeholder="10 digits"></div></div>
           <div class="row2"><div><label>Brand</label><select id="s_b">${S.brands.map(x => `<option>${esc(x)}</option>`).join("")}</select></div><div><label>Model</label><input id="s_m" maxlength="60" placeholder="e.g. Galaxy A34"></div></div>
-          <div class="row2"><div><label>Service</label><select id="s_s">${S.services.map(x => `<option value="${esc(x.id)}" data-price="${x.basePrice}">${esc(x.name)}</option>`).join("")}</select></div><div><label>Price (₹, optional override)</label><input id="s_pr" type="number" min="0" placeholder="auto"></div></div>
+          <div class="row2"><div><label>Service</label><select id="s_s">${S.services.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select></div><div><label>Type / option</label><select id="s_v"></select></div><div><label>Price (₹, leave empty = automatic)</label><input id="s_pr" type="number" min="0" placeholder="auto"></div></div>
           <label>Notes</label><input id="s_no" maxlength="300" placeholder="Problem details, accessories left…">
           <button class="btn" style="margin-top:16px;width:100%">Book slot</button></form></div></div>
       <div class="card" style="margin-top:16px"><h3>Bookings on ${esc(sd.date)} (${day.length})</h3>${tickTable(day)}</div>
       <div class="card" style="margin-top:16px"><h3>All open service jobs (${open.length})</h3>${tickTable(open)}</div>
       <div class="card" style="margin-top:16px"><h3>Finished & rejected</h3>${tickTable(S.tickets.filter(t => ["Completed", "Cancelled", "Rejected"].includes(t.status)).slice(0, 30))}</div>`;
+    const fillVar = () => { const sv = S.services.find(x => x.id === $("#s_s").value); $("#s_v").innerHTML = ((sv && sv.variants) || []).map(x => `<option value="${esc(x.id)}">${esc(x.name)} — ${inr(x.price)}</option>`).join(""); };
+    $("#s_s").onchange = fillVar; fillVar();
     $("#sdd").onchange = e => { sd.date = e.target.value || sd.date; sd.slot = ""; views.service(v); };
     $$("[data-slot]").forEach(b2 => b2.onclick = () => { sd.slot = b2.dataset.slot; $$("[data-slot]").forEach(x => x.classList.toggle("on", x === b2)); });
     $("#sdf").onsubmit = guard(async e => {
       e.preventDefault(); if (!sd.slot) throw new Error("Pick a time slot first");
-      await api("/tickets", "POST", { date: sd.date, slot: sd.slot, customerName: $("#s_n").value, phone: $("#s_p").value, brand: $("#s_b").value, model: $("#s_m").value, serviceId: $("#s_s").value, price: $("#s_pr").value, notes: $("#s_no").value });
+      await api("/tickets", "POST", { date: sd.date, slot: sd.slot, customerName: $("#s_n").value, phone: $("#s_p").value, brand: $("#s_b").value, model: $("#s_m").value, serviceId: $("#s_s").value, variantId: $("#s_v").value, price: $("#s_pr").value, notes: $("#s_no").value });
       sd.slot = ""; toast("Slot booked "); await loadAll(); views.service(v);
     });
     $$("[data-ts]").forEach(s => s.onchange = guard(async () => { await api("/tickets/" + s.dataset.ts, "PATCH", { status: s.value }); toast("Status updated"); await loadAll(); views.service(v); }));

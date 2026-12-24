@@ -207,20 +207,26 @@ module.exports = async function run(BASE) {
   ok("edit bad slot rejected", (await call("PATCH", "/api/admin/tickets/" + wref, { slot: "99:99 ZZ" }, A)).s === 400);
   ok("edit bad phone rejected", (await call("PATCH", "/api/admin/tickets/" + wref, { phone: "123" }, A)).s === 400);
   ok("customer sees new price", (await call("GET", "/api/me", null, su.j.token)).j.tickets.find(t => t.ref === wref).price === 2222);
-  // owner-set service prices
-  const spg = (await call("GET", "/api/admin/service-pricing", null, A)).j;
-  ok("service pricing readable", spg.services.length >= 6 && spg.brands.includes("Samsung") && spg.pricing.services.screen > 0);
-  ok("bad service price rejected", (await call("PUT", "/api/admin/service-pricing", { services: { ...spg.pricing.services, screen: -5 }, brands: spg.pricing.brands }, A)).s === 400);
-  ok("bad brand % rejected", (await call("PUT", "/api/admin/service-pricing", { services: spg.pricing.services, brands: { ...spg.pricing.brands, Samsung: 9 } }, A)).s === 400);
-  const spNew = { services: { ...spg.pricing.services, screen: 4000 }, brands: { ...spg.pricing.brands, Samsung: 0.5 } };
-  ok("service prices saved", (await call("PUT", "/api/admin/service-pricing", spNew, A)).s === 200);
-  ok("public config carries new prices", (await call("GET", "/api/config")).j.servicePricing.services.screen === 4000);
-  const qa = await call("POST", "/api/tickets", { serviceId: "screen", brand: "Apple", model: "iPhone 12", quick: true }, su.j.token);
-  const qs = await call("POST", "/api/tickets", { serviceId: "screen", brand: "Samsung", model: "Galaxy A14", quick: true }, su.j.token);
-  ok("booking uses owner price (Apple)", qa.j.ticket.price === 4000, JSON.stringify(qa.j));
-  ok("booking uses brand % (Samsung)", qs.j.ticket.price === 1999, JSON.stringify(qs.j));
-  await call("PUT", "/api/admin/service-pricing", { services: spg.defaults.services, brands: spg.defaults.brands }, A);
-  ok("prices reset to original", (await call("GET", "/api/config")).j.servicePricing.services.screen === spg.defaults.services.screen);
+  // owner-managed repair catalogue: services with types & prices, brands & models
+  const rcg = (await call("GET", "/api/admin/repair-config", null, A)).j;
+  const scr = rcg.repair.services.find(x => x.id === "screen");
+  ok("repair config readable", rcg.repair.services.length >= 6 && scr.variants.length >= 3 && scr.variants.some(v => /AMOLED/i.test(v.name)) && rcg.repair.brands.Samsung.length > 10);
+  ok("bad price rejected", (await call("PUT", "/api/admin/repair-config", { services: [{ name: "X", variants: [{ name: "a", price: -1 }] }], brands: { A: [] } }, A)).s === 400);
+  ok("service without option rejected", (await call("PUT", "/api/admin/repair-config", { services: [{ name: "X", variants: [] }], brands: { A: [] } }, A)).s === 400);
+  const cfgNew = { services: [...rcg.repair.services.map(x => x.id === "screen" ? { ...x, variants: x.variants.map(v => v.id === "amoled" ? { ...v, price: 3333 } : v) } : x), { name: "Speaker Repair", time: "1 hour", variants: [{ name: "Loud speaker", price: 450 }, { name: "Ear speaker", price: 350 }] }], brands: { ...rcg.repair.brands, Zebra: ["Zebra Z1"] } };
+  const sv = await call("PUT", "/api/admin/repair-config", cfgNew, A);
+  ok("repair config saved", sv.s === 200 && sv.j.repair.services.some(x => x.name === "Speaker Repair") && sv.j.repair.brands.Zebra.length === 1, JSON.stringify(sv.j).slice(0, 200));
+  const pub = (await call("GET", "/api/config")).j.repair;
+  const newSvc = pub.services.find(x => x.name === "Speaker Repair");
+  ok("public config shows new service + brand", !!newSvc && !!pub.brands.Zebra);
+  const qa = await call("POST", "/api/tickets", { serviceId: "screen", variantId: "amoled", brand: "Apple", model: "iPhone 12", quick: true }, su.j.token);
+  const ql = await call("POST", "/api/tickets", { serviceId: "screen", variantId: "lcd", brand: "Samsung", model: "Galaxy A14", quick: true }, su.j.token);
+  ok("AMOLED costs more (owner price)", qa.j.ticket.price === 3333 && ql.j.ticket.price < qa.j.ticket.price, JSON.stringify([qa.j, ql.j]));
+  ok("ticket title has type + model", /Galaxy A14/.test(ql.j.ticket.title) && /LCD/i.test(ql.j.ticket.title), ql.j.ticket.title);
+  const qn = await call("POST", "/api/tickets", { serviceId: newSvc.id, variantId: newSvc.variants[1].id, brand: "Zebra", model: "Z1 Max", quick: true }, su.j.token);
+  ok("new service + brand bookable at owner price", qn.s === 201 && qn.j.ticket.price === 350, JSON.stringify(qn.j));
+  await call("PUT", "/api/admin/repair-config", { reset: true }, A);
+  ok("repair catalogue reset", !(await call("GET", "/api/config")).j.repair.services.some(x => x.name === "Speaker Repair"));
   ok("reject booking", (await call("PATCH", "/api/admin/tickets/" + wt2.j.ticket.ref, { status: "Rejected" }, A)).j.ticket.status === "Rejected");
   ok("rejected not active for customer", (await call("GET", "/api/me", null, su.j.token)).j.tickets.find(t => t.ref === wt2.j.ticket.ref).active === false);
 

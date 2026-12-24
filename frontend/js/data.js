@@ -573,12 +573,12 @@ window.HYSPARK_DATA = {
   },
 
   repairServices: [
-    { id: "screen", name: "Screen Repair", time: "45–60 mins", basePrice: 2999, icon: "assets/740a11d017b1aa98.svg" },
-    { id: "battery", name: "Battery Change", time: "30–45 mins", basePrice: 1499, icon: "assets/0b7fc9b6a5146fbc.svg" },
-    { id: "charging", name: "Charging Port", time: "45 mins", basePrice: 999, icon: "assets/009506d02de2e715.svg" },
-    { id: "water", name: "Water Damage", time: "Same day", basePrice: 1299, icon: "assets/e812624eef64911d.svg" },
-    { id: "motherboard", name: "Motherboard IC", time: "24–48 hrs", basePrice: 2999, icon: "assets/87732a131993065b.svg" },
-    { id: "software", name: "Software Fix", time: "30 mins", basePrice: 599, icon: "assets/e9323f4d1c26ac39.svg" }
+    { id: "screen", name: "Display / Screen Repair", time: "45–60 mins", basePrice: 1499, icon: "assets/740a11d017b1aa98.svg", active: true, variants: [{ id: "lcd", name: "LED / LCD Display", price: 1499 }, { id: "amoled", name: "AMOLED Display", price: 2999 }, { id: "oled", name: "OLED Original Display", price: 3999 }, { id: "glass", name: "Touch Glass only", price: 999 }] },
+    { id: "battery", name: "Battery Change", time: "30–45 mins", basePrice: 799, icon: "assets/0b7fc9b6a5146fbc.svg", active: true, variants: [{ id: "std", name: "Standard Battery", price: 799 }, { id: "orig", name: "Original Quality Battery", price: 1499 }] },
+    { id: "charging", name: "Charging Port", time: "45 mins", basePrice: 499, icon: "assets/009506d02de2e715.svg", active: true, variants: [{ id: "v8", name: "V8 Micro-USB Port", price: 499 }, { id: "typec", name: "Type-C Port", price: 699 }, { id: "lightning", name: "Lightning Port (iPhone)", price: 999 }] },
+    { id: "water", name: "Water Damage", time: "Same day", basePrice: 1299, icon: "assets/e812624eef64911d.svg", active: true, variants: [{ id: "clean", name: "Water Cleaning", price: 1299 }, { id: "board", name: "Cleaning + Board Repair", price: 2499 }] },
+    { id: "motherboard", name: "Motherboard IC", time: "24–48 hrs", basePrice: 1999, icon: "assets/87732a131993065b.svg", active: true, variants: [{ id: "power", name: "Power IC", price: 1999 }, { id: "charge", name: "Charging IC", price: 1499 }, { id: "full", name: "Full Motherboard Repair", price: 2999 }] },
+    { id: "software", name: "Software Fix", time: "30 mins", basePrice: 599, icon: "assets/e9323f4d1c26ac39.svg", active: true, variants: [{ id: "flash", name: "Software Update / Flash", price: 599 }, { id: "unlock", name: "Pattern / FRP Unlock", price: 799 }, { id: "data", name: "Data Recovery / Transfer", price: 1499 }] }
   ],
 
   initialState: {

@@ -17,21 +17,60 @@ function loadData() {
 }
 const DATA = loadData();
 
-// Owner-editable service prices: base price per service (the Apple price) and a price % per brand.
-const PRICE_DEFAULTS = {
-  services: Object.fromEntries((DATA.repairServices || []).map(s => [s.id, s.basePrice])),
-  brands: Object.fromEntries(Object.entries(DATA.repairBrands || {}).map(([k, v]) => [k, v.multiplier]))
+// Owner-editable repair catalogue: services with variants (each with its own price) and phone brands with model lists.
+const clone = o => JSON.parse(JSON.stringify(o));
+const REPAIR_DEFAULTS = {
+  services: clone(DATA.repairServices || []),
+  brands: Object.fromEntries(Object.entries(DATA.repairBrands || {}).map(([k, v]) => [k, (v.models || []).slice()]))
 };
-function applyPricing(p) {
-  p = p || {};
-  for (const s of DATA.repairServices || []) { const v = Number(p.services && p.services[s.id]); s.basePrice = Number.isFinite(v) && v >= 0 ? Math.round(v) : PRICE_DEFAULTS.services[s.id]; }
-  for (const [k, b] of Object.entries(DATA.repairBrands || {})) { const v = Number(p.brands && p.brands[k]); b.multiplier = Number.isFinite(v) && v >= 0.2 && v <= 3 ? v : PRICE_DEFAULTS.brands[k]; }
+const DEFAULT_ICON = "assets/740a11d017b1aa98.svg";
+function applyRepair(cfg) {
+  const d = cfg && Array.isArray(cfg.services) && cfg.services.length ? cfg : null;
+  const services = d ? d.services : REPAIR_DEFAULTS.services, brands = d && d.brands && Object.keys(d.brands).length ? d.brands : REPAIR_DEFAULTS.brands;
+  DATA.repairServices = clone(services).map(s => {
+    const def = REPAIR_DEFAULTS.services.find(x => x.id === s.id);
+    s.icon = s.icon || (def && def.icon) || DEFAULT_ICON;
+    s.active = s.active !== false;
+    s.basePrice = Math.min(...s.variants.map(v => v.price));
+    return s;
+  });
+  DATA.repairBrands = Object.fromEntries(Object.entries(brands).map(([k, models]) => [k, { modelLabel: k, multiplier: 1, models: models.slice() }]));
 }
-function currentPricing() {
+function currentRepair() {
   return {
-    services: Object.fromEntries((DATA.repairServices || []).map(s => [s.id, s.basePrice])),
-    brands: Object.fromEntries(Object.entries(DATA.repairBrands || {}).map(([k, v]) => [k, v.multiplier]))
+    services: clone(DATA.repairServices).map(s => ({ id: s.id, name: s.name, time: s.time, icon: s.icon, active: s.active !== false, variants: s.variants })),
+    brands: Object.fromEntries(Object.entries(DATA.repairBrands).map(([k, v]) => [k, v.models || []]))
   };
+}
+// validates the owner's catalogue; returns { error } or { value }
+function cleanRepair(body) {
+  const str = (v, n) => String(v == null ? "" : v).trim().slice(0, n);
+  const svcIn = body && body.services, brIn = body && body.brands;
+  if (!Array.isArray(svcIn) || !svcIn.length || svcIn.length > 40) return { error: "Add at least one service" };
+  const used = new Set(), services = [];
+  for (const s of svcIn) {
+    const name = str(s.name, 60); if (!name) return { error: "Every service needs a name" };
+    let id = str(s.id, 40).replace(/[^\w-]/g, "") || ("svc-" + Math.random().toString(36).slice(2, 8));
+    while (used.has(id)) id += "x"; used.add(id);
+    if (!Array.isArray(s.variants) || !s.variants.length || s.variants.length > 20) return { error: name + ": add at least one option with a price" };
+    const vu = new Set(), variants = [];
+    for (const v of s.variants) {
+      const vn = str(v.name, 60); if (!vn) return { error: name + ": every option needs a name" };
+      const price = Number(v.price); if (!Number.isFinite(price) || price < 0 || price > 1000000) return { error: name + " / " + vn + ": enter a valid price" };
+      let vid = str(v.id, 40).replace(/[^\w-]/g, "") || ("v-" + Math.random().toString(36).slice(2, 8));
+      while (vu.has(vid)) vid += "x"; vu.add(vid);
+      variants.push({ id: vid, name: vn, price: Math.round(price) });
+    }
+    services.push({ id, name, time: str(s.time, 30) || "Same day", icon: str(s.icon, 80) || undefined, active: s.active !== false, variants });
+  }
+  if (!brIn || typeof brIn !== "object" || !Object.keys(brIn).length || Object.keys(brIn).length > 60) return { error: "Add at least one phone brand" };
+  const brands = {};
+  for (const [k, list] of Object.entries(brIn)) {
+    const bn = str(k, 30); if (!bn) return { error: "Brand name cannot be empty" };
+    const models = [...new Set((Array.isArray(list) ? list : []).map(m => str(m, 60)).filter(Boolean))].slice(0, 500);
+    brands[bn] = models;
+  }
+  return { value: { services, brands } };
 }
 
 const BANK_OFFER = 3000;
@@ -79,21 +118,18 @@ function computeTotals(subtotal, exchangeCredit) {
   return { bankOffer, exchangeOff, total };
 }
 
-function repairQuote({ serviceId, brand, model, mode, date, slot, quick }) {
-  const srv = (DATA.repairServices || []).find(s => s.id === serviceId);
+function repairQuote({ serviceId, variantId, brand, model, mode, date, slot, quick }) {
+  const srv = (DATA.repairServices || []).find(s => s.id === serviceId && s.active !== false);
   const b = DATA.repairBrands[brand];
   if (!srv || !b) throw new Error("Invalid repair service or brand");
-  const raw = Math.round((srv.basePrice * b.multiplier) / 100) * 100 - 1;
-  const price = brand === "Apple" ? srv.basePrice : Math.max(499, raw);
-  const modelLabel = b.modelLabel;
+  const variant = srv.variants.find(v => v.id === variantId) || srv.variants[0];
+  const price = variant.price;
   const mdl = clip(model, 60);
+  const what = `${srv.name}${srv.variants.length > 1 ? " (" + variant.name + ")" : ""}`;
+  const who = `${brand}${mdl ? " " + mdl : ""}`;
   return quick
-    ? { title: `${brand}${mdl ? " " + mdl : ""} — ${srv.name}`, subtitle: `Express Lab • ${srv.time}`, price }
-    : {
-      title: `${mdl ? brand + " " + mdl : modelLabel} — ${srv.name}`,
-      subtitle: `${clip(mode, 20) || "Store Visit"} • ${clip(date, 12)} at ${clip(slot, 12)}`,
-      price
-    };
+    ? { title: `${who} — ${what}`, subtitle: `Express Lab • ${srv.time}`, price, variant: variant.name }
+    : { title: `${who} — ${what}`, subtitle: `${clip(mode, 20) || "Store Visit"} • ${clip(date, 12)} at ${clip(slot, 12)}`, price, variant: variant.name };
 }
 
-module.exports = { DATA, priceCart, computeTotals, repairQuote, applyPricing, currentPricing, PRICE_DEFAULTS };
+module.exports = { DATA, priceCart, computeTotals, repairQuote, applyRepair, currentRepair, cleanRepair, REPAIR_DEFAULTS };
