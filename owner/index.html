@@ -27,9 +27,9 @@
     function show(text, withBtn) {
       if (bar || standalone() || localStorage.getItem("hyspark_owner_install_hide")) return;
       bar = document.createElement("div");
-      bar.style.cssText = "position:fixed;left:12px;right:12px;bottom:12px;max-width:520px;margin:0 auto;z-index:9999;background:#111827;color:#fff;border-radius:14px;padding:12px 14px;display:flex;gap:10px;align-items:center;font:600 14px Arial,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.3)";
+      bar.style.cssText = "position:relative;margin:8px auto;width:calc(100% - 24px);max-width:520px;box-sizing:border-box;z-index:5;background:#111827;color:#fff;border-radius:14px;padding:10px 12px;display:flex;gap:10px;align-items:center;font:600 14px Arial,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.2)";
       bar.innerHTML = '<img src="/owner/icon-192.png" width="36" height="36" style="border-radius:8px"><span style="flex:1">' + text + '</span>' + (withBtn ? '<button id="pwa-i" style="background:#0f766e;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700">Install</button>' : '') + '<button id="pwa-x" aria-label="Close" style="background:none;border:0;color:#cbd5e1;font-size:20px">&times;</button>';
-      document.body.appendChild(bar);
+      document.body.insertBefore(bar, document.body.firstChild);
       document.getElementById("pwa-x").onclick = function () { localStorage.setItem("hyspark_owner_install_hide", "1"); bar.remove(); };
       var b = document.getElementById("pwa-i");
       if (b) b.onclick = function () { if (dp) { dp.prompt(); dp.userChoice.then(function () { bar.remove(); }); } };

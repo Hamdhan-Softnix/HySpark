@@ -324,3 +324,9 @@ html:not([data-theme=dark]) .gk .s,html:not([data-theme=dark]) .stat>.t:nth-chil
   .tw td input,.tw td select{min-width:88px}
   .tw th,.tw td{white-space:nowrap}
 }
+
+/* phones: cards holding tables scroll sideways instead of widening the page */
+@media(max-width:760px){
+  #vbody .card{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  #vbody .card>table{min-width:480px}
+}
